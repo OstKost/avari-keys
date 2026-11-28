@@ -343,10 +343,13 @@ const realApi = {
     isBackup?: boolean,
     hasHysteria?: boolean,
     hasMieru?: boolean,
-    hasVless?: boolean
+    hasVless?: boolean,
+    portProfile?: 'stealth_quic' | 'classic_awg' | 'custom',
+    awgPort?: number,
+    hysteriaPort?: number
   ): Promise<AdminNode> {
     if (isMockMode()) {
-      return mockApi.addAdminNode(name, type, apiUrl, apiKey, isMobileOptimized, countryCode, providerUrl, isBackup, hasHysteria, hasMieru, hasVless);
+      return mockApi.addAdminNode(name, type, apiUrl, apiKey, isMobileOptimized, countryCode, providerUrl, isBackup, hasHysteria, hasMieru, hasVless, portProfile, awgPort, hysteriaPort);
     }
     const res = await fetch(`${API_BASE}/admin/nodes`, {
       method: 'POST',
@@ -363,6 +366,9 @@ const realApi = {
         has_vless: hasVless || false,
         country_code: countryCode || '',
         provider_url: providerUrl || '',
+        port_profile: portProfile || 'classic_awg',
+        awg_port: awgPort,
+        hysteria_port: hysteriaPort,
       }),
     });
     return handleResponse<AdminNode>(res);
@@ -382,6 +388,9 @@ const realApi = {
       hasVless?: boolean;
       countryCode?: string;
       providerUrl?: string;
+      portProfile?: 'stealth_quic' | 'classic_awg' | 'custom';
+      awgPort?: number;
+      hysteriaPort?: number;
     }
   ): Promise<AdminNode> {
     if (isMockMode()) {
@@ -402,6 +411,9 @@ const realApi = {
         has_vless: data.hasVless,
         country_code: data.countryCode || '',
         provider_url: data.providerUrl || '',
+        port_profile: data.portProfile,
+        awg_port: data.awgPort,
+        hysteria_port: data.hysteriaPort,
       }),
     });
     return handleResponse<AdminNode>(res);

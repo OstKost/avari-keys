@@ -350,6 +350,40 @@ func (s *Server) handleAdminAddNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	profile := strings.TrimSpace(req.PortProfile)
+	if profile == "" {
+		profile = "classic_awg"
+	}
+	awgPort := req.AWGPort
+	hysteriaPort := req.HysteriaPort
+	if profile == "stealth_quic" {
+		if awgPort == 0 {
+			awgPort = 51820
+		}
+		if hysteriaPort == 0 {
+			hysteriaPort = 443
+		}
+	} else if profile == "classic_awg" {
+		if awgPort == 0 {
+			awgPort = 443
+		}
+		if hysteriaPort == 0 {
+			hysteriaPort = 8443
+		}
+	} else {
+		if awgPort == 0 {
+			awgPort = 51820
+		}
+		if hysteriaPort == 0 {
+			hysteriaPort = 8443
+		}
+	}
+	if err := s.storage.UpdateNodePorts(r.Context(), node.ID, profile, awgPort, hysteriaPort); err == nil {
+		node.PortProfile = profile
+		node.AWGPort = awgPort
+		node.HysteriaPort = hysteriaPort
+	}
+
 	backupTag := ""
 	if node.IsBackup {
 		backupTag = " [Запасной/Backup]"
@@ -415,6 +449,51 @@ func (s *Server) handleAdminUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
+	}
+
+	if req.PortProfile != "" || req.AWGPort != 0 || req.HysteriaPort != 0 {
+		profile := strings.TrimSpace(req.PortProfile)
+		if profile == "" {
+			profile = node.PortProfile
+			if profile == "" {
+				profile = "classic_awg"
+			}
+		}
+		awgPort := req.AWGPort
+		hysteriaPort := req.HysteriaPort
+		if profile == "stealth_quic" {
+			if awgPort == 0 {
+				awgPort = 51820
+			}
+			if hysteriaPort == 0 {
+				hysteriaPort = 443
+			}
+		} else if profile == "classic_awg" {
+			if awgPort == 0 {
+				awgPort = 443
+			}
+			if hysteriaPort == 0 {
+				hysteriaPort = 8443
+			}
+		} else {
+			if awgPort == 0 {
+				awgPort = node.AWGPort
+				if awgPort == 0 {
+					awgPort = 51820
+				}
+			}
+			if hysteriaPort == 0 {
+				hysteriaPort = node.HysteriaPort
+				if hysteriaPort == 0 {
+					hysteriaPort = 8443
+				}
+			}
+		}
+		if err := s.storage.UpdateNodePorts(r.Context(), node.ID, profile, awgPort, hysteriaPort); err == nil {
+			node.PortProfile = profile
+			node.AWGPort = awgPort
+			node.HysteriaPort = hysteriaPort
+		}
 	}
 
 	if req.AutoFailoverEnabled != nil || req.FailoverPriority != nil {

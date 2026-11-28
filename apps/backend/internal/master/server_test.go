@@ -2312,4 +2312,98 @@ func TestSecurityHeadersAndRateLimiting(t *testing.T) {
 	}
 }
 
+func TestAdminNodePortProfileFlow(t *testing.T) {
+	masterSrv, slaveHttpSrv, _, cleanup := setupTestEnvironment(t)
+	defer cleanup()
+
+	handler := masterSrv.Handler()
+
+	// 1. Admin login
+	adminLoginBody, _ := json.Marshal(models.LoginRequest{
+		Username: "Forve",
+		Password: "AdminPass123!",
+	})
+	req := httptest.NewRequest("POST", "/api/v1/auth/login", bytes.NewReader(adminLoginBody))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	var adminLoginResp models.LoginResponse
+	_ = json.NewDecoder(rec.Body).Decode(&adminLoginResp)
+	adminToken := adminLoginResp.Token
+
+	// 2. Add node with Stealth QUIC profile
+	addNodeBody, _ := json.Marshal(models.AddNodeRequest{
+		Name:         "Node Stealth QUIC",
+		Type:         "direct",
+		CountryCode:  "FIN",
+		APIURL:       slaveHttpSrv.URL,
+		APIKey:       "secret-token",
+		HasHysteria:  true,
+		PortProfile:  "stealth_quic",
+		AWGPort:      51820,
+		HysteriaPort: 443,
+	})
+	req = httptest.NewRequest("POST", "/api/v1/admin/nodes", bytes.NewReader(addNodeBody))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("expected 201 Created, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	var createdNode models.Node
+	_ = json.NewDecoder(rec.Body).Decode(&createdNode)
+	if createdNode.PortProfile != "stealth_quic" || createdNode.AWGPort != 51820 || createdNode.HysteriaPort != 443 {
+		t.Fatalf("expected stealth_quic (51820, 443), got %+v", createdNode)
+	}
+
+	// 3. Update node to Classic AWG profile
+	updateBody, _ := json.Marshal(models.UpdateNodeRequest{
+		Name:         createdNode.Name,
+		Type:         createdNode.Type,
+		APIURL:       createdNode.APIURL,
+		PortProfile:  "classic_awg",
+		AWGPort:      443,
+		HysteriaPort: 8443,
+	})
+	req = httptest.NewRequest("PUT", fmt.Sprintf("/api/v1/admin/nodes/%d", createdNode.ID), bytes.NewReader(updateBody))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	var updatedNode models.Node
+	_ = json.NewDecoder(rec.Body).Decode(&updatedNode)
+	if updatedNode.PortProfile != "classic_awg" || updatedNode.AWGPort != 443 || updatedNode.HysteriaPort != 8443 {
+		t.Fatalf("expected classic_awg (443, 8443), got %+v", updatedNode)
+	}
+
+	// 4. Verify in ListNodes
+	req = httptest.NewRequest("GET", "/api/v1/admin/nodes", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+
+	var list []models.NodeWithStatus
+	_ = json.NewDecoder(rec.Body).Decode(&list)
+	var found *models.NodeWithStatus
+	for i := range list {
+		if list[i].ID == createdNode.ID {
+			found = &list[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("created node #%d not found in admin list", createdNode.ID)
+	}
+	if found.PortProfile != "classic_awg" || found.AWGPort != 443 || found.HysteriaPort != 8443 {
+		t.Fatalf("list node data mismatch: %+v", found)
+	}
+}
+
+
 

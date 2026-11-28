@@ -60,6 +60,9 @@ type Node struct {
 	HasHysteria         bool       `json:"has_hysteria"`
 	HasMieru            bool       `json:"has_mieru"`
 	HasVless            bool       `json:"has_vless"`
+	PortProfile         string     `json:"port_profile"` // "stealth_quic", "classic_awg", "custom"
+	AWGPort             int        `json:"awg_port"`     // default 51820 (stealth_quic) or 443 (classic_awg)
+	HysteriaPort        int        `json:"hysteria_port"`// default 443 (stealth_quic) or 8443 (classic_awg)
 	AutoFailoverEnabled bool       `json:"auto_failover_enabled"`
 	FailoverPriority    []string   `json:"failover_priority"`
 	IsActive            bool       `json:"is_active"`
@@ -81,6 +84,9 @@ type NodePublic struct {
 	HasHysteria       bool      `json:"has_hysteria"`
 	HasMieru          bool      `json:"has_mieru"`
 	HasVless          bool      `json:"has_vless"`
+	PortProfile       string    `json:"port_profile,omitempty"`
+	AWGPort           int       `json:"awg_port,omitempty"`
+	HysteriaPort      int       `json:"hysteria_port,omitempty"`
 	IsActive          bool      `json:"is_active"`
 	IsBlocked         bool      `json:"is_blocked"`
 	BlockedReason     string    `json:"blocked_reason,omitempty"`
@@ -199,6 +205,9 @@ type AddNodeRequest struct {
 	HasHysteria         bool     `json:"has_hysteria"`
 	HasMieru            bool     `json:"has_mieru"`
 	HasVless            bool     `json:"has_vless"`
+	PortProfile         string   `json:"port_profile,omitempty"`
+	AWGPort             int      `json:"awg_port,omitempty"`
+	HysteriaPort        int      `json:"hysteria_port,omitempty"`
 	AutoFailoverEnabled bool     `json:"auto_failover_enabled"`
 	FailoverPriority    []string `json:"failover_priority"`
 }
@@ -215,6 +224,9 @@ type UpdateNodeRequest struct {
 	HasHysteria         bool     `json:"has_hysteria"`
 	HasMieru            bool     `json:"has_mieru"`
 	HasVless            *bool    `json:"has_vless"`
+	PortProfile         string   `json:"port_profile,omitempty"`
+	AWGPort             int      `json:"awg_port,omitempty"`
+	HysteriaPort        int      `json:"hysteria_port,omitempty"`
 	AutoFailoverEnabled *bool    `json:"auto_failover_enabled,omitempty"`
 	FailoverPriority    []string `json:"failover_priority,omitempty"`
 }

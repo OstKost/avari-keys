@@ -260,6 +260,9 @@ let mockNodes: AdminNode[] = [
     is_backup: false,
     has_hysteria: false,
     has_mieru: false,
+    port_profile: 'classic_awg',
+    awg_port: 443,
+    hysteria_port: 8443,
     auto_failover_enabled: true,
     failover_priority: ['awg1', 'awg4', 'awg3', 'awg5'],
     is_active: true,
@@ -278,6 +281,9 @@ let mockNodes: AdminNode[] = [
     is_backup: true,
     has_hysteria: false,
     has_mieru: true,
+    port_profile: 'classic_awg',
+    awg_port: 443,
+    hysteria_port: 8443,
     auto_failover_enabled: false,
     failover_priority: ['awg1', 'awg3', 'awg4', 'awg5'],
     is_active: true,
@@ -297,6 +303,9 @@ let mockNodes: AdminNode[] = [
     has_hysteria: true,
     has_mieru: true,
     has_vless: true,
+    port_profile: 'stealth_quic',
+    awg_port: 51820,
+    hysteria_port: 443,
     is_active: true,
     online: false,
     latency_ms: undefined,
@@ -322,6 +331,9 @@ let mockNodes: AdminNode[] = [
     is_backup: false,
     has_hysteria: true,
     has_mieru: false,
+    port_profile: 'stealth_quic',
+    awg_port: 51820,
+    hysteria_port: 443,
     is_active: true,
     online: true,
     latency_ms: 28,
@@ -339,6 +351,9 @@ let mockNodes: AdminNode[] = [
     has_hysteria: true,
     has_mieru: true,
     has_vless: true,
+    port_profile: 'stealth_quic',
+    awg_port: 51820,
+    hysteria_port: 443,
     is_active: true,
     online: true,
     latency_ms: 22,
@@ -1026,6 +1041,71 @@ bandwidth:
     return mockNodes.map((n) => ({
       ...n,
       latency_ms: n.online ? Math.floor(20 + Math.random() * 25) : undefined,
+      server_status: n.server_status || {
+        state: n.is_blocked ? 'blocked' : n.online ? 'green' : 'red',
+        checked_at: new Date().toISOString(),
+        reason: n.is_blocked ? 'Прямой доступ к узлу заблокирован из РФ' : n.online ? 'Служба AWG активна, отклик в норме' : 'Узел не отвечает на запросы Slave API',
+      },
+      network_status: n.network_status || {
+        state: n.id === 3 ? 'yellow' : 'green',
+        checked_at: new Date().toISOString(),
+        reason: n.id === 3 ? 'TCP-порт заблокирован ТСПУ, UDP VPN работает' : 'Все контрольные точки M0/S0 доступны',
+      },
+      network_probes: n.network_probes || (n.id === 3 ? [
+        {
+          node_id: n.id,
+          source: 'M0 (Москва)',
+          interface: 'enp1s0',
+          state: 'yellow',
+          reason: 'TCP-порт (HTTP/S) заблокирован ТСПУ/провайдером. Замаскированный UDP-трафик VPN (AmneziaWG/Hysteria2) работает независимо',
+          checked_at: new Date().toISOString(),
+          checks: [
+            { kind: 'dns', target: `s${n.id}.avari.dev`, ok: true, latency_ms: 12 },
+            { kind: 'ip_icmp', target: `192.0.2.${20 + n.id}`, ok: true, latency_ms: n.latency_ms || 190 },
+            { kind: 'domain_icmp', target: `s${n.id}.avari.dev`, ok: true, latency_ms: (n.latency_ms || 190) + 1 },
+            { kind: 'domain_tcp', target: `s${n.id}.avari.dev:443`, ok: false, latency_ms: 0, error: 'dial tcp: i/o timeout (ТСПУ)' },
+            { kind: 'udp_awg', target: `192.0.2.${20 + n.id}:443`, ok: true, latency_ms: 45 },
+          ],
+        },
+        {
+          node_id: n.id,
+          source: 'S0 (Зарубеж)',
+          interface: 'awg0',
+          state: 'green',
+          reason: 'Контрольная точка за рубежом доступна',
+          checked_at: new Date().toISOString(),
+          checks: [
+            { kind: 'ip_icmp', target: `192.0.2.${20 + n.id}`, ok: true, latency_ms: 28 },
+            { kind: 'domain_tcp', target: `s${n.id}.avari.dev:443`, ok: true, latency_ms: 32 },
+            { kind: 'udp_awg', target: `192.0.2.${20 + n.id}:443`, ok: true, latency_ms: 30 },
+          ],
+        },
+      ] : [
+        {
+          node_id: n.id,
+          source: 'M0 (Москва)',
+          interface: 'eth0',
+          state: 'green',
+          checked_at: new Date().toISOString(),
+          checks: [
+            { kind: 'dns', target: `s${n.id}.vpn.test`, ok: true, latency_ms: 6 },
+            { kind: 'ip_icmp', target: `192.0.2.${20 + n.id}`, ok: true, latency_ms: n.latency_ms || 25 },
+            { kind: 'domain_tcp', target: `192.0.2.${20 + n.id}:8081`, ok: true, latency_ms: (n.latency_ms || 25) + 2 },
+            { kind: 'udp_awg', target: `192.0.2.${20 + n.id}:51820`, ok: true, latency_ms: n.latency_ms || 25 },
+          ],
+        },
+        {
+          node_id: n.id,
+          source: 'S0 (Зарубеж)',
+          interface: 'awg0',
+          state: 'green',
+          checked_at: new Date().toISOString(),
+          checks: [
+            { kind: 'ip_icmp', target: `192.0.2.${20 + n.id}`, ok: true, latency_ms: 12 },
+            { kind: 'domain_tcp', target: `192.0.2.${20 + n.id}:8081`, ok: true, latency_ms: 14 },
+          ],
+        },
+      ]),
     }));
   },
 
@@ -1174,8 +1254,18 @@ bandwidth:
     isBackup?: boolean,
     hasHysteria?: boolean,
     hasMieru?: boolean,
-    hasVless?: boolean
+    hasVless?: boolean,
+    portProfile?: 'stealth_quic' | 'classic_awg' | 'custom',
+    awgPort?: number,
+    hysteriaPort?: number
   ): Promise<AdminNode> {
+    const profile = portProfile || 'classic_awg';
+    let defaultAwg = 443;
+    let defaultHy = 8443;
+    if (profile === 'stealth_quic') {
+      defaultAwg = 51820;
+      defaultHy = 443;
+    }
     const newNode: AdminNode = {
       id: mockNodes.length + 1,
       name,
@@ -1188,6 +1278,9 @@ bandwidth:
       has_hysteria: Boolean(hasHysteria),
       has_mieru: Boolean(hasMieru),
       has_vless: type === "direct" && Boolean(hasVless),
+      port_profile: profile,
+      awg_port: awgPort || defaultAwg,
+      hysteria_port: hysteriaPort || defaultHy,
       is_active: true,
       online: true,
       latency_ms: Math.floor(20 + Math.random() * 20),
@@ -1211,6 +1304,9 @@ bandwidth:
       hasVless?: boolean;
       countryCode?: string;
       providerUrl?: string;
+      portProfile?: 'stealth_quic' | 'classic_awg' | 'custom';
+      awgPort?: number;
+      hysteriaPort?: number;
     }
   ): Promise<AdminNode> {
     const node = mockNodes.find((n) => n.id === id);
@@ -1232,6 +1328,15 @@ bandwidth:
     node.has_vless = node.type === "direct" && (data.hasVless ?? node.has_vless ?? false);
     if (data.hasMieru !== undefined) {
       node.has_mieru = Boolean(data.hasMieru);
+    }
+    if (data.portProfile !== undefined) {
+      node.port_profile = data.portProfile;
+    }
+    if (data.awgPort !== undefined) {
+      node.awg_port = data.awgPort;
+    }
+    if (data.hysteriaPort !== undefined) {
+      node.hysteria_port = data.hysteriaPort;
     }
     return { ...node };
   },
