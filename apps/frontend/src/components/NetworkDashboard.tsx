@@ -475,6 +475,30 @@ export function NetworkDashboard({ currentUser, onNavigateTab }: NetworkDashboar
                     <span className="text-[#718187] whitespace-nowrap">Трафик узла:</span>
                     <span className="font-mono text-[#F2F0E8] whitespace-nowrap">{n.total_traffic_formatted}</span>
                   </div>
+
+                  {/* Checks summary chips */}
+                  <div className="pt-2.5 mt-1 border-t border-[#1C3945]/50 flex items-center justify-between gap-1 text-xs">
+                    <span className="text-[#718187] font-mono text-[11px] whitespace-nowrap">Проверки:</span>
+                    <div className="flex flex-wrap items-center gap-1 font-mono text-[10px]">
+                      <span
+                        className={`px-1.5 py-0.2 rounded border font-semibold ${
+                          n.online ? 'bg-emerald-950/60 text-emerald-400 border-emerald-700/50' : 'bg-rose-950/60 text-rose-400 border-rose-700/50'
+                        }`}
+                        title="Служебная проверка Slave API (/health)"
+                      >
+                        API /health
+                      </span>
+                      <span className="px-1.5 py-0.2 rounded border bg-[#102833] text-[#A8B4B7] border-[#1C3945]" title="Проверка веб-порта TCP :443 (детекция фильтрации ТСПУ)">
+                        TCP :443
+                      </span>
+                      <span className="px-1.5 py-0.2 rounded border bg-[#102833] text-[#A8B4B7] border-[#1C3945]" title="Проверка UDP VPN пакетов (AmneziaWG)">
+                        UDP :443
+                      </span>
+                      <span className="px-1.5 py-0.2 rounded border bg-[#102833] text-[#A8B4B7] border-[#1C3945]" title="L3 Ping (ICMP)">
+                        ICMP
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
             </div>

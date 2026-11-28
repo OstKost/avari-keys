@@ -33,6 +33,9 @@ export interface NodePublic {
   has_hysteria?: boolean;
   has_mieru?: boolean;
   has_vless?: boolean;
+  port_profile?: 'stealth_quic' | 'classic_awg' | 'custom';
+  awg_port?: number;
+  hysteria_port?: number;
   is_active: boolean;
   is_blocked?: boolean;
   blocked_reason?: string;
@@ -51,6 +54,9 @@ export interface AdminNode {
   has_hysteria?: boolean;
   has_mieru?: boolean;
   has_vless?: boolean;
+  port_profile?: 'stealth_quic' | 'classic_awg' | 'custom';
+  awg_port?: number;
+  hysteria_port?: number;
   is_active: boolean;
   online: boolean;
   latency_ms?: number;

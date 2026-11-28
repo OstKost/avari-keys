@@ -116,6 +116,9 @@ func ensureColumns(db *sql.DB) error {
 		{"nodes", "has_hysteria", "INTEGER NOT NULL DEFAULT 0"},
 		{"nodes", "has_mieru", "INTEGER NOT NULL DEFAULT 0"},
 		{"nodes", "has_vless", "INTEGER NOT NULL DEFAULT 0"},
+		{"nodes", "port_profile", "TEXT NOT NULL DEFAULT 'classic_awg'"},
+		{"nodes", "awg_port", "INTEGER NOT NULL DEFAULT 443"},
+		{"nodes", "hysteria_port", "INTEGER NOT NULL DEFAULT 8443"},
 		{"nodes", "auto_failover_enabled", "INTEGER NOT NULL DEFAULT 0"},
 		{"nodes", "failover_priority", "TEXT NOT NULL DEFAULT '[]'"},
 		{"nodes", "is_blocked", "INTEGER NOT NULL DEFAULT 0"},
@@ -186,6 +189,9 @@ func (s *Storage) migrate() error {
 		has_hysteria INTEGER NOT NULL DEFAULT 0,
 		has_mieru INTEGER NOT NULL DEFAULT 0,
 		has_vless INTEGER NOT NULL DEFAULT 0,
+		port_profile TEXT NOT NULL DEFAULT 'classic_awg',
+		awg_port INTEGER NOT NULL DEFAULT 443,
+		hysteria_port INTEGER NOT NULL DEFAULT 8443,
 		auto_failover_enabled INTEGER NOT NULL DEFAULT 0,
 		failover_priority TEXT NOT NULL DEFAULT '[]',
 		is_active INTEGER NOT NULL DEFAULT 1,
@@ -902,15 +908,53 @@ func (s *Storage) UpdateNode(ctx context.Context, id int64, name, nodeType, coun
 	return s.GetNodeByID(ctx, id)
 }
 
+func (s *Storage) UpdateNodePorts(ctx context.Context, id int64, portProfile string, awgPort, hysteriaPort int) error {
+	portProfile = strings.TrimSpace(portProfile)
+	if portProfile == "" {
+		portProfile = "classic_awg"
+	}
+	if portProfile == "stealth_quic" {
+		if awgPort == 0 {
+			awgPort = 51820
+		}
+		if hysteriaPort == 0 {
+			hysteriaPort = 443
+		}
+	} else if portProfile == "classic_awg" {
+		if awgPort == 0 {
+			awgPort = 443
+		}
+		if hysteriaPort == 0 {
+			hysteriaPort = 8443
+		}
+	} else {
+		if awgPort == 0 {
+			awgPort = 51820
+		}
+		if hysteriaPort == 0 {
+			hysteriaPort = 8443
+		}
+	}
+
+	_, err := s.db.ExecContext(ctx, `
+		UPDATE nodes
+		SET port_profile = ?, awg_port = ?, hysteria_port = ?
+		WHERE id = ?
+	`, portProfile, awgPort, hysteriaPort, id)
+	return err
+}
+
 func (s *Storage) GetNodeByID(ctx context.Context, id int64) (*models.Node, error) {
 	var n models.Node
 	var isActive, isMobile, isBackup, hasHysteria, hasMieru, autoFailover, isBlocked int
 	var failoverPriorityRaw, blockedReason string
 	var blockedAt, unblockCheckAt sql.NullTime
+	var portProfile sql.NullString
+	var awgPort, hysteriaPort sql.NullInt64
 	err := s.db.QueryRowContext(ctx, `
-		SELECT id, name, type, country_code, provider_url, api_url, api_key, is_mobile_optimized, is_backup, has_hysteria, has_mieru, has_vless, auto_failover_enabled, failover_priority, is_active, is_blocked, blocked_reason, blocked_at, unblock_check_at, created_at
+		SELECT id, name, type, country_code, provider_url, api_url, api_key, is_mobile_optimized, is_backup, has_hysteria, has_mieru, has_vless, auto_failover_enabled, failover_priority, is_active, is_blocked, blocked_reason, blocked_at, unblock_check_at, port_profile, awg_port, hysteria_port, created_at
 		FROM nodes WHERE id = ?
-	`, id).Scan(&n.ID, &n.Name, &n.Type, &n.CountryCode, &n.ProviderURL, &n.APIURL, &n.APIKey, &isMobile, &isBackup, &hasHysteria, &hasMieru, &n.HasVless, &autoFailover, &failoverPriorityRaw, &isActive, &isBlocked, &blockedReason, &blockedAt, &unblockCheckAt, &n.CreatedAt)
+	`, id).Scan(&n.ID, &n.Name, &n.Type, &n.CountryCode, &n.ProviderURL, &n.APIURL, &n.APIKey, &isMobile, &isBackup, &hasHysteria, &hasMieru, &n.HasVless, &autoFailover, &failoverPriorityRaw, &isActive, &isBlocked, &blockedReason, &blockedAt, &unblockCheckAt, &portProfile, &awgPort, &hysteriaPort, &n.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -932,12 +976,28 @@ func (s *Storage) GetNodeByID(ctx context.Context, id int64) (*models.Node, erro
 	if unblockCheckAt.Valid {
 		n.UnblockCheckAt = &unblockCheckAt.Time
 	}
+	n.PortProfile = "classic_awg"
+	if portProfile.Valid && strings.TrimSpace(portProfile.String) != "" {
+		n.PortProfile = strings.TrimSpace(portProfile.String)
+	}
+	n.AWGPort = 443
+	if awgPort.Valid && awgPort.Int64 > 0 {
+		n.AWGPort = int(awgPort.Int64)
+	} else if n.PortProfile == "stealth_quic" {
+		n.AWGPort = 51820
+	}
+	n.HysteriaPort = 8443
+	if hysteriaPort.Valid && hysteriaPort.Int64 > 0 {
+		n.HysteriaPort = int(hysteriaPort.Int64)
+	} else if n.PortProfile == "stealth_quic" {
+		n.HysteriaPort = 443
+	}
 	return &n, nil
 }
 
 func (s *Storage) ListNodes(ctx context.Context) ([]models.Node, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, type, country_code, provider_url, api_url, api_key, is_mobile_optimized, is_backup, has_hysteria, has_mieru, has_vless, auto_failover_enabled, failover_priority, is_active, is_blocked, blocked_reason, blocked_at, unblock_check_at, created_at
+		SELECT id, name, type, country_code, provider_url, api_url, api_key, is_mobile_optimized, is_backup, has_hysteria, has_mieru, has_vless, auto_failover_enabled, failover_priority, is_active, is_blocked, blocked_reason, blocked_at, unblock_check_at, port_profile, awg_port, hysteria_port, created_at
 		FROM nodes ORDER BY id ASC
 	`)
 	if err != nil {
@@ -951,7 +1011,9 @@ func (s *Storage) ListNodes(ctx context.Context) ([]models.Node, error) {
 		var isActive, isMobile, isBackup, hasHysteria, hasMieru, autoFailover, isBlocked int
 		var failoverPriorityRaw, blockedReason string
 		var blockedAt, unblockCheckAt sql.NullTime
-		if err := rows.Scan(&n.ID, &n.Name, &n.Type, &n.CountryCode, &n.ProviderURL, &n.APIURL, &n.APIKey, &isMobile, &isBackup, &hasHysteria, &hasMieru, &n.HasVless, &autoFailover, &failoverPriorityRaw, &isActive, &isBlocked, &blockedReason, &blockedAt, &unblockCheckAt, &n.CreatedAt); err != nil {
+		var portProfile sql.NullString
+		var awgPort, hysteriaPort sql.NullInt64
+		if err := rows.Scan(&n.ID, &n.Name, &n.Type, &n.CountryCode, &n.ProviderURL, &n.APIURL, &n.APIKey, &isMobile, &isBackup, &hasHysteria, &hasMieru, &n.HasVless, &autoFailover, &failoverPriorityRaw, &isActive, &isBlocked, &blockedReason, &blockedAt, &unblockCheckAt, &portProfile, &awgPort, &hysteriaPort, &n.CreatedAt); err != nil {
 			return nil, err
 		}
 		n.IsMobileOptimized = isMobile == 1
@@ -971,6 +1033,22 @@ func (s *Storage) ListNodes(ctx context.Context) ([]models.Node, error) {
 		}
 		if unblockCheckAt.Valid {
 			n.UnblockCheckAt = &unblockCheckAt.Time
+		}
+		n.PortProfile = "classic_awg"
+		if portProfile.Valid && strings.TrimSpace(portProfile.String) != "" {
+			n.PortProfile = strings.TrimSpace(portProfile.String)
+		}
+		n.AWGPort = 443
+		if awgPort.Valid && awgPort.Int64 > 0 {
+			n.AWGPort = int(awgPort.Int64)
+		} else if n.PortProfile == "stealth_quic" {
+			n.AWGPort = 51820
+		}
+		n.HysteriaPort = 8443
+		if hysteriaPort.Valid && hysteriaPort.Int64 > 0 {
+			n.HysteriaPort = int(hysteriaPort.Int64)
+		} else if n.PortProfile == "stealth_quic" {
+			n.HysteriaPort = 443
 		}
 		list = append(list, n)
 	}
@@ -1024,7 +1102,7 @@ func (s *Storage) UpdateNodeUnblockCheckTime(ctx context.Context, id int64) erro
 
 func (s *Storage) ListActiveNodesPublic(ctx context.Context) ([]models.NodePublic, error) {
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT id, name, type, country_code, is_mobile_optimized, is_backup, has_hysteria, has_mieru, has_vless, is_active, is_blocked, blocked_reason, created_at
+		SELECT id, name, type, country_code, is_mobile_optimized, is_backup, has_hysteria, has_mieru, has_vless, is_active, is_blocked, blocked_reason, port_profile, awg_port, hysteria_port, created_at
 		FROM nodes WHERE is_active = 1 ORDER BY id ASC
 	`)
 	if err != nil {
@@ -1037,7 +1115,9 @@ func (s *Storage) ListActiveNodesPublic(ctx context.Context) ([]models.NodePubli
 		var n models.NodePublic
 		var isActive, isMobile, isBackup, hasHysteria, hasMieru, isBlocked int
 		var blockedReason string
-		if err := rows.Scan(&n.ID, &n.Name, &n.Type, &n.CountryCode, &isMobile, &isBackup, &hasHysteria, &hasMieru, &n.HasVless, &isActive, &isBlocked, &blockedReason, &n.CreatedAt); err != nil {
+		var portProfile sql.NullString
+		var awgPort, hysteriaPort sql.NullInt64
+		if err := rows.Scan(&n.ID, &n.Name, &n.Type, &n.CountryCode, &isMobile, &isBackup, &hasHysteria, &hasMieru, &n.HasVless, &isActive, &isBlocked, &blockedReason, &portProfile, &awgPort, &hysteriaPort, &n.CreatedAt); err != nil {
 			return nil, err
 		}
 		n.IsMobileOptimized = isMobile == 1
@@ -1047,6 +1127,22 @@ func (s *Storage) ListActiveNodesPublic(ctx context.Context) ([]models.NodePubli
 		n.IsActive = isActive == 1
 		n.IsBlocked = isBlocked == 1
 		n.BlockedReason = blockedReason
+		n.PortProfile = "classic_awg"
+		if portProfile.Valid && strings.TrimSpace(portProfile.String) != "" {
+			n.PortProfile = strings.TrimSpace(portProfile.String)
+		}
+		n.AWGPort = 443
+		if awgPort.Valid && awgPort.Int64 > 0 {
+			n.AWGPort = int(awgPort.Int64)
+		} else if n.PortProfile == "stealth_quic" {
+			n.AWGPort = 51820
+		}
+		n.HysteriaPort = 8443
+		if hysteriaPort.Valid && hysteriaPort.Int64 > 0 {
+			n.HysteriaPort = int(hysteriaPort.Int64)
+		} else if n.PortProfile == "stealth_quic" {
+			n.HysteriaPort = 443
+		}
 		list = append(list, n)
 	}
 	return list, nil

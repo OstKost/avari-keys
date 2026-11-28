@@ -438,6 +438,7 @@ export default function App() {
               <div className="flex items-center bg-[#06141B] p-1 rounded-2xl border border-[#1C3945] shadow-inner shrink-0 mr-1 sm:mr-3">
                 <button
                   onClick={() => handleSwitchMode('client')}
+                  aria-label="Клиент"
                   className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-semibold transition ${
                     appMode === 'client'
                       ? 'bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] text-[#06141B] shadow-md font-bold'
@@ -450,6 +451,7 @@ export default function App() {
 
                 <button
                   onClick={() => handleSwitchMode('admin')}
+                  aria-label="Центр управления"
                   className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-semibold transition ${
                     appMode === 'admin'
                       ? 'bg-gradient-to-r from-purple-500 via-indigo-500 to-purple-600 text-white shadow-md shadow-purple-900/40 font-bold'

@@ -1,5 +1,12 @@
 # Caddyfile для Slave-сервера S2 (Зарубеж, Прямой выход)
 # Домен: s2.vpn.test -> Direct Slave API (:8081)
+# protocols h1 h2 предотвращает конфликт за UDP порт 443 с AmneziaWG / Hysteria 2
+
+{
+    servers {
+        protocols h1 h2
+    }
+}
 
 s2.vpn.test {
     reverse_proxy localhost:8081

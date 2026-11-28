@@ -6,9 +6,15 @@
 # ==============================================================================
 set -euo pipefail
 
+# Read node ports configuration if available
+if [[ -f /etc/avari-keys/ports.env ]]; then
+    # shellcheck source=/dev/null
+    source /etc/avari-keys/ports.env
+fi
+
 DOMAIN="${1:-${NODE_DOMAIN:?Set NODE_DOMAIN or pass domain}}"
-SLAVE_AUTH_URL="${2:-http://127.0.0.1:8081/api/v1/hysteria/auth}"
-LISTEN_PORT="${3:-443}"
+SLAVE_AUTH_URL="${2:-http://${SLAVE_HOST:-127.0.0.1}:${SLAVE_PORT:-8081}/api/v1/hysteria/auth}"
+LISTEN_PORT="${3:-${HYSTERIA_PORT:-443}}"
 ACME_EMAIL="${4:-admin@${DOMAIN}}"
 
 echo "=========================================================="

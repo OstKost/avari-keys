@@ -30,6 +30,7 @@ import {
   Layers,
   Cpu,
   Eye,
+  Settings,
 } from 'lucide-react';
 import { api } from '../api/client';
 import { NodeDetailResponse } from '../types';
@@ -37,6 +38,7 @@ import { COUNTRIES, formatNodeRouting, getCountryInfo } from '../utils/country';
 import { useToast } from '../context/ToastContext';
 import { Loader } from './Loader';
 import { ConfirmModal } from './ConfirmModal';
+import { ServerChecksChips, parseHostAndPort } from './ServerChecksViewer';
 
 interface ServerDetailPageProps {
   nodeId: number;
@@ -78,6 +80,9 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
   const [editHasHysteria, setEditHasHysteria] = useState(false);
   const [editHasMieru, setEditHasMieru] = useState(false);
   const [editHasVless, setEditHasVless] = useState(false);
+  const [editPortProfile, setEditPortProfile] = useState<'stealth_quic' | 'classic_awg' | 'custom'>('classic_awg');
+  const [editAwgPort, setEditAwgPort] = useState<number>(443);
+  const [editHysteriaPort, setEditHysteriaPort] = useState<number>(8443);
   const [editAutoFailoverEnabled, setEditAutoFailoverEnabled] = useState(false);
   const [savingFailover, setSavingFailover] = useState(false);
   const [isEditingSubmitting, setIsEditingSubmitting] = useState(false);
@@ -364,6 +369,9 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
     setEditHasHysteria(Boolean(node.has_hysteria));
     setEditHasMieru(Boolean(node.has_mieru));
     setEditHasVless(Boolean(node.has_vless));
+    setEditPortProfile(node.port_profile || 'classic_awg');
+    setEditAwgPort(node.awg_port || (node.port_profile === 'stealth_quic' ? 51820 : 443));
+    setEditHysteriaPort(node.hysteria_port || (node.port_profile === 'stealth_quic' ? 443 : 8443));
     setEditAutoFailoverEnabled(Boolean(node.auto_failover_enabled));
     setShowEditModal(true);
   };
@@ -386,6 +394,9 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
         hasVless: editHasVless,
         countryCode: editCountryCode,
         providerUrl: editProviderUrl,
+        portProfile: editPortProfile,
+        awgPort: editAwgPort,
+        hysteriaPort: editHysteriaPort,
       });
 
       if (editType === 'cascade' && editAutoFailoverEnabled !== node.auto_failover_enabled) {
@@ -573,6 +584,25 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
                 </span>
               )}
 
+              {node.port_profile === 'stealth_quic' && (
+                <span className="inline-flex items-center space-x-1 bg-cyan-950/80 text-cyan-300 border border-cyan-500/40 text-xs font-mono px-2.5 py-1 rounded-full font-bold">
+                  <Zap className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Stealth QUIC (Hy2: {node.hysteria_port || 443} · AWG: {node.awg_port || 51820})</span>
+                </span>
+              )}
+              {node.port_profile === 'classic_awg' && (
+                <span className="inline-flex items-center space-x-1 bg-blue-950/80 text-blue-300 border border-blue-500/40 text-xs font-mono px-2.5 py-1 rounded-full font-bold">
+                  <Shield className="w-3.5 h-3.5 text-blue-400" />
+                  <span>Classic AWG (AWG: {node.awg_port || 443} · Hy2: {node.hysteria_port || 8443})</span>
+                </span>
+              )}
+              {node.port_profile === 'custom' && (
+                <span className="inline-flex items-center space-x-1 bg-amber-950/80 text-amber-300 border border-amber-500/40 text-xs font-mono px-2.5 py-1 rounded-full font-bold">
+                  <Settings className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Custom Ports (AWG: {node.awg_port} · Hy2: {node.hysteria_port})</span>
+                </span>
+              )}
+
               {node.is_blocked && (
                 <span className="inline-flex items-center space-x-1 bg-rose-950/80 text-amber-300 border border-rose-500/50 text-xs font-mono px-2.5 py-1 rounded-full font-bold">
                   <ShieldAlert className="w-3.5 h-3.5 text-rose-400" />
@@ -757,6 +787,21 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
               <p className="text-xs text-[#A8B4B7] font-sans mt-2 leading-relaxed">
                 {node.server_status?.reason || (node.online ? 'Служба отвечает нормально' : 'Узел не отвечает на запросы Slave API')}
               </p>
+
+              <div className="mt-3 pt-2.5 border-t border-[#1C3945]/60 text-xs font-mono space-y-1">
+                <div className="flex justify-between items-center text-[11px]">
+                  <span className="text-[#718187]">API Хост:</span>
+                  <span className="text-[#F2F0E8] font-bold truncate max-w-[150px]">{parseHostAndPort(node.api_url).host}</span>
+                </div>
+                <div className="flex justify-between items-center text-[11px]">
+                  <span className="text-[#718187]">API Порт:</span>
+                  <span className="text-[#D9B96E] font-bold">:{parseHostAndPort(node.api_url).port}</span>
+                </div>
+                <div className="flex justify-between items-center text-[11px]">
+                  <span className="text-[#718187]">Эндпоинт:</span>
+                  <span className="text-[#A8B4B7]">GET /api/v1/health</span>
+                </div>
+              </div>
             </div>
             {node.server_status?.checked_at && (
               <div className="text-[11px] text-[#718187] font-mono mt-3 pt-2 border-t border-[#1C3945]/60">
@@ -855,6 +900,22 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
                     {node.health?.vless_available ? '● Активна' : node.has_vless ? '● Не запущена' : 'Отключен'}
                   </span>
                 </div>
+                <div className="flex justify-between items-center bg-[#06141B] px-2.5 py-1 rounded-lg border border-[#1C3945]/60">
+                  <span className="text-[#A8B4B7]">Профиль портов:</span>
+                  <span className="font-bold text-[#D9B96E]">
+                    {node.port_profile === 'stealth_quic'
+                      ? '⚡ Stealth QUIC'
+                      : node.port_profile === 'classic_awg'
+                      ? '🛡️ Classic AWG'
+                      : '⚙️ Custom'}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center bg-[#06141B] px-2.5 py-1 rounded-lg border border-[#1C3945]/60">
+                  <span className="text-[#A8B4B7]">Порты (AWG / Hy2):</span>
+                  <span className="font-bold text-[#F2F0E8]">
+                    {node.awg_port || (node.port_profile === 'stealth_quic' ? 51820 : 443)} / {node.hysteria_port || (node.port_profile === 'stealth_quic' ? 443 : 8443)}
+                  </span>
+                </div>
               </div>
             </div>
             <div className="text-[11px] text-[#718187] font-mono mt-2 pt-2 border-t border-[#1C3945]/60 flex justify-between">
@@ -888,6 +949,15 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
             <RotateCw className={`w-3.5 h-3.5 ${diagnosing ? 'animate-spin' : ''}`} />
             <span>Обновить зонды</span>
           </button>
+        </div>
+
+        {/* Quick Ports and Protocols Summary Chips */}
+        <div className="mb-5 p-3 rounded-2xl bg-[#06141B]/70 border border-[#1C3945]/70 flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center space-x-2 text-xs font-mono text-[#A8B4B7]">
+            <Activity className="w-4 h-4 text-[#D9B96E]" />
+            <span className="font-semibold text-[#F2F0E8]">Проверяемые порты и протоколы:</span>
+          </div>
+          <ServerChecksChips node={node} maxVisible={10} />
         </div>
 
         {/* Probes List */}
@@ -981,6 +1051,9 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
                         ? 'UDP AWG Порт'
                         : check.kind;
 
+                      const { host: targetHost, port: targetPort } = parseHostAndPort(check.target, isDns ? '53' : isTcp ? '443' : '');
+                      const displayPort = isDns ? '53' : isIcmp ? null : targetPort || (isUdp ? '443' : null);
+
                       return (
                         <div
                           key={cIdx}
@@ -1006,8 +1079,21 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
                                 {check.ok ? 'PASS' : 'FAIL'}
                               </span>
                             </div>
-                            <div className="text-[#A8B4B7] text-[11px] break-all truncate" title={check.target}>
-                              Цель: {check.target}
+
+                            <div className="mt-2 space-y-1 text-[11px]">
+                              <div className="flex justify-between items-center text-[#A8B4B7]">
+                                <span className="text-[#718187]">Хост:</span>
+                                <span className="text-[#F2F0E8] font-bold truncate max-w-[130px]" title={targetHost}>{targetHost}</span>
+                              </div>
+                              {displayPort && (
+                                <div className="flex justify-between items-center text-[#A8B4B7]">
+                                  <span className="text-[#718187]">Порт:</span>
+                                  <span className="text-[#D9B96E] font-bold">:{displayPort}</span>
+                                </div>
+                              )}
+                              <div className="text-[10px] text-[#718187] truncate" title={check.target}>
+                                Эндпоинт: {check.target}
+                              </div>
                             </div>
                           </div>
 
@@ -1675,6 +1761,107 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
                   placeholder="https://..."
                   className="w-full bg-[#06141B] border border-[#1C3945] rounded-xl px-3 py-2 font-mono text-[#F2F0E8] focus:border-[#D9B96E] focus:outline-none"
                 />
+              </div>
+
+              {/* Port Profile Configuration */}
+              <div className="space-y-2">
+                <label className="block font-mono text-xs uppercase text-[#A8B4B7]">
+                  Профиль портов и маскировки
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditPortProfile('stealth_quic');
+                      setEditAwgPort(51820);
+                      setEditHysteriaPort(443);
+                    }}
+                    className={`p-3 rounded-xl border text-left transition ${
+                      editPortProfile === 'stealth_quic'
+                        ? 'border-cyan-400 bg-cyan-950/40 text-[#F2F0E8] shadow-md ring-1 ring-cyan-400/30'
+                        : 'border-[#1C3945] bg-[#06141B] text-[#A8B4B7] hover:border-[#2C4955]'
+                    }`}
+                  >
+                    <div className="font-bold text-xs flex items-center gap-1.5 text-cyan-300 font-mono">
+                      <Zap className="w-3.5 h-3.5" />
+                      <span>Stealth QUIC</span>
+                    </div>
+                    <div className="text-[11px] mt-1 text-[#A8B4B7] font-sans leading-relaxed">
+                      Hy2: <span className="text-cyan-300 font-bold font-mono">443 UDP</span> (HTTP/3)<br />
+                      AWG: <span className="text-[#F2F0E8] font-bold font-mono">51820 UDP</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditPortProfile('classic_awg');
+                      setEditAwgPort(443);
+                      setEditHysteriaPort(8443);
+                    }}
+                    className={`p-3 rounded-xl border text-left transition ${
+                      editPortProfile === 'classic_awg'
+                        ? 'border-blue-400 bg-blue-950/40 text-[#F2F0E8] shadow-md ring-1 ring-blue-400/30'
+                        : 'border-[#1C3945] bg-[#06141B] text-[#A8B4B7] hover:border-[#2C4955]'
+                    }`}
+                  >
+                    <div className="font-bold text-xs flex items-center gap-1.5 text-blue-300 font-mono">
+                      <Shield className="w-3.5 h-3.5" />
+                      <span>Classic AWG</span>
+                    </div>
+                    <div className="text-[11px] mt-1 text-[#A8B4B7] font-sans leading-relaxed">
+                      AWG: <span className="text-blue-300 font-bold font-mono">443 UDP</span> (LTE bypass)<br />
+                      Hy2: <span className="text-[#F2F0E8] font-bold font-mono">8443 UDP</span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setEditPortProfile('custom')}
+                    className={`p-3 rounded-xl border text-left transition ${
+                      editPortProfile === 'custom'
+                        ? 'border-amber-400 bg-amber-950/40 text-[#F2F0E8] shadow-md ring-1 ring-amber-400/30'
+                        : 'border-[#1C3945] bg-[#06141B] text-[#A8B4B7] hover:border-[#2C4955]'
+                    }`}
+                  >
+                    <div className="font-bold text-xs flex items-center gap-1.5 text-amber-300 font-mono">
+                      <Settings className="w-3.5 h-3.5" />
+                      <span>Custom</span>
+                    </div>
+                    <div className="text-[11px] mt-1 text-[#A8B4B7] font-sans leading-relaxed">
+                      Ручная настройка<br />любых UDP портов
+                    </div>
+                  </button>
+                </div>
+
+                {editPortProfile === 'custom' && (
+                  <div className="grid grid-cols-2 gap-3 p-3 rounded-xl bg-[#06141B] border border-amber-500/30 animate-fadeIn">
+                    <div>
+                      <label className="block text-[11px] font-mono text-[#A8B4B7] mb-1">Порт AmneziaWG (UDP)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={editAwgPort}
+                        onChange={(e) => setEditAwgPort(Number(e.target.value))}
+                        className="w-full bg-[#0A1D26] border border-[#1C3945] focus:border-[#D9B96E] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F0E8] font-mono focus:outline-none"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-mono text-[#A8B4B7] mb-1">Порт Hysteria 2 (UDP)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={65535}
+                        value={editHysteriaPort}
+                        onChange={(e) => setEditHysteriaPort(Number(e.target.value))}
+                        className="w-full bg-[#0A1D26] border border-[#1C3945] focus:border-[#D9B96E] rounded-lg px-2.5 py-1.5 text-xs text-[#F2F0E8] font-mono focus:outline-none"
+                        required
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="space-y-2 pt-1">
