@@ -1,11 +1,34 @@
 import { useState, useEffect, useMemo } from 'react';
 import { animatedPortal as createPortal } from './animatedPortal';
-import { X, Copy, Check, Download, QrCode as QrIcon, FileText, AlertTriangle, ChevronDown, ChevronUp, Zap, ShieldCheck, HelpCircle, Smartphone, Eye } from 'lucide-react';
+import {
+  X,
+  Copy,
+  Check,
+  Download,
+  QrCode as QrIcon,
+  FileText,
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Zap,
+  ShieldCheck,
+  HelpCircle,
+  Smartphone,
+  Eye,
+  Share2,
+  ExternalLink,
+} from 'lucide-react';
 import QRCode from 'qrcode';
 import { ClientConfigDetail } from '../types';
 import { useToast } from '../context/ToastContext';
 import { formatNodeRouting } from '../utils/country';
 import { MascotAvatar, MascotFaqModal } from './MascotAssistant';
+import {
+  detectUserOS,
+  getOSDisplayName,
+  getRecommendedApps,
+  getConnectionInstructions,
+} from '../utils/clientRecommendations';
 
 interface Props {
   keyData: ClientConfigDetail;
@@ -15,7 +38,6 @@ interface Props {
 // Client-side sanitizer for AmneziaWG / WireGuard config
 function sanitizeConfig(raw: string): string {
   if (!raw) return '';
-  // Strip ANSI codes
   const withoutAnsi = raw.replace(/\x1b\[[0-9;]*[a-zA-Z]|\x1b\([a-zA-Z]/g, '');
   const lines = withoutAnsi.split(/\r?\n/);
   const result: string[] = [];
@@ -32,7 +54,6 @@ function sanitizeConfig(raw: string): string {
       continue;
     }
 
-    // Stop on QR Code ASCII art or banners
     if (
       trimmed.startsWith('QR Code') ||
       trimmed.startsWith('Scan ') ||
@@ -71,7 +92,6 @@ function sanitizeConfig(raw: string): string {
     }
   }
 
-  // Trim trailing empty lines
   while (result.length > 0 && result[result.length - 1] === '') {
     result.pop();
   }
@@ -81,25 +101,33 @@ function sanitizeConfig(raw: string): string {
 
 export function KeyModal({ keyData, onClose }: Props) {
   const { toast } = useToast();
-  const mobileOS = /iPhone|iPad|iPod/i.test(navigator.userAgent)
+  const detectedOS = useMemo(() => detectUserOS(), []);
+  const osDisplayName = useMemo(() => getOSDisplayName(detectedOS), [detectedOS]);
+
+  const mobileOS = detectedOS === 'ios'
     ? 'ios'
-    : /Android/i.test(navigator.userAgent)
+    : detectedOS === 'android'
       ? 'android'
       : null;
+
   const isVless = keyData.protocol === 'vless';
   const proxyLabel = isVless ? 'VLESS+Reality' : 'Mieru';
   const proxyScheme = isVless ? 'vless://' : 'mierus://';
-  const isJsonProxy = Boolean(isVless ||
+
+  const isJsonProxy = Boolean(
+    isVless ||
     keyData.protocol === 'mieru' ||
     (keyData.vpn_uri && keyData.vpn_uri.toLowerCase().startsWith('mierus://')) ||
     (keyData.config && keyData.config.includes('"protocol_type": "mieru"')) ||
     (keyData.config && keyData.config.includes('"protocol_type":"mieru"'))
   );
+
   const isHysteria = Boolean(
     keyData.protocol === 'hysteria2' ||
     (keyData.vpn_uri && keyData.vpn_uri.toLowerCase().startsWith('hysteria2://')) ||
     (keyData.config && !keyData.config.includes('[Interface]') && (keyData.config.includes('auth:') || keyData.config.includes('server:')))
   );
+
   const [protocol, setProtocol] = useState<'awg' | 'vpn' | 'hysteria2' | 'jsonProxy'>(
     isJsonProxy ? 'jsonProxy' : isHysteria ? 'hysteria2' : 'awg'
   );
@@ -107,6 +135,7 @@ export function KeyModal({ keyData, onClose }: Props) {
   useEffect(() => {
     setProtocol(isJsonProxy ? 'jsonProxy' : isHysteria ? 'hysteria2' : 'awg');
   }, [isJsonProxy, isHysteria, keyData.id]);
+
   const [copied, setCopied] = useState(false);
   const [awgQrUrl, setAwgQrUrl] = useState<string>('');
   const [vpnQrUrl, setVpnQrUrl] = useState<string>('');
@@ -116,7 +145,10 @@ export function KeyModal({ keyData, onClose }: Props) {
   const [showFaq, setShowFaq] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
 
-  const routing = useMemo(() => formatNodeRouting(keyData.node_type || 'direct', (keyData as any).node_country_code), [keyData]);
+  const routing = useMemo(
+    () => formatNodeRouting(keyData.node_type || 'direct', (keyData as any).node_country_code),
+    [keyData]
+  );
 
   const cleanConfig = useMemo(() => sanitizeConfig(keyData.config || ''), [keyData.config]);
   const isValidAwgConfig = useMemo(() => {
@@ -129,6 +161,25 @@ export function KeyModal({ keyData, onClose }: Props) {
   const rawWithoutAnsi = useMemo(() => {
     return (keyData.config || '').replace(/\x1b\[[0-9;]*[a-zA-Z]|\x1b\([a-zA-Z]/g, '').trim();
   }, [keyData.config]);
+
+  // Current effective protocol for app recommendations
+  const effectiveProtocol = isVless
+    ? 'vless'
+    : isHysteria
+    ? 'hysteria2'
+    : keyData.protocol === 'mieru'
+    ? 'mieru'
+    : 'awg';
+
+  const recommendedApps = useMemo(
+    () => getRecommendedApps(effectiveProtocol, detectedOS),
+    [effectiveProtocol, detectedOS]
+  );
+
+  const connectionSteps = useMemo(
+    () => getConnectionInstructions(effectiveProtocol, detectedOS),
+    [effectiveProtocol, detectedOS]
+  );
 
   // Generate Mieru QR
   useEffect(() => {
@@ -196,6 +247,59 @@ export function KeyModal({ keyData, onClose }: Props) {
     }
   }, [keyData, vpnUri, hasVpnUri, isHysteria]);
 
+  // 1-Click Deep Link Handler
+  const handleOneClickConnect = () => {
+    if (!vpnUri) {
+      toast.error('Ссылка подключения отсутствует');
+      return;
+    }
+
+    // Auto-copy to clipboard as well for seamless background detection
+    try {
+      navigator.clipboard.writeText(vpnUri);
+    } catch (_) {}
+
+    window.location.href = vpnUri;
+    toast.success('Запрос на открытие отправлен в приложение! Ссылка также скопирована в буфер.');
+  };
+
+  // Native Share Sheet Handler (AmneziaWG / Files)
+  const handleNativeShare = async () => {
+    if (!isValidAwgConfig) {
+      toast.error('Конфигурация некорректна');
+      return;
+    }
+
+    try {
+      const fileName = `${keyData.client_name || 'avari-awg'}.conf`;
+      const file = new File([cleanConfig], fileName, { type: 'text/plain' });
+
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({
+          title: keyData.device_name || 'Avari Keys VPN',
+          text: `Конфиг AmneziaWG: ${keyData.device_name}`,
+          files: [file],
+        });
+        toast.success('Конфиг отправлен в приложение');
+        return;
+      }
+
+      if (navigator.share) {
+        await navigator.share({
+          title: keyData.device_name || 'Avari Keys VPN',
+          text: cleanConfig,
+        });
+        toast.success('Конфиг отправлен');
+        return;
+      }
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return;
+    }
+
+    // Fallback: download
+    handleDownload();
+  };
+
   const handleCopy = () => {
     if (protocol === 'jsonProxy') {
       if (!hasVpnUri) {
@@ -204,7 +308,11 @@ export function KeyModal({ keyData, onClose }: Props) {
       }
       navigator.clipboard.writeText(vpnUri);
       setCopied(true);
-      toast.success('Ссылка подключения скопирована');
+      toast.success(
+        isVless
+          ? 'Ссылка vless:// скопирована! Откройте Happ или Shadowrocket — профиль добавится автоматически.'
+          : 'Ссылка подключения скопирована в буфер обмена'
+      );
       setTimeout(() => setCopied(false), 2000);
       return;
     }
@@ -216,7 +324,7 @@ export function KeyModal({ keyData, onClose }: Props) {
       }
       navigator.clipboard.writeText(vpnUri);
       setCopied(true);
-      toast.success('Ссылка Hysteria 2 (hysteria2://) скопирована в буфер обмена');
+      toast.success('Ссылка hysteria2:// скопирована! Откройте Happ или v2rayNG — профиль добавится автоматически.');
       setTimeout(() => setCopied(false), 2000);
       return;
     }
@@ -322,7 +430,7 @@ export function KeyModal({ keyData, onClose }: Props) {
               <QrIcon className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
             <div>
-              <p className="text-[10px] font-mono uppercase tracking-wider text-emerald-400">Профиль создан</p>
+              <p className="text-[10px] font-mono uppercase tracking-wider text-emerald-400">Профиль готов к работе</p>
               <h3 className="font-serif text-lg sm:text-2xl font-bold text-[#F2F0E8] tracking-wide">{keyData.device_name}</h3>
               <p className="hidden sm:flex text-xs sm:text-sm text-[#A8B4B7] mt-0.5 font-sans items-center gap-1.5 flex-wrap">
                 <span>Сервер:</span>
@@ -353,37 +461,89 @@ export function KeyModal({ keyData, onClose }: Props) {
           </div>
         </div>
 
+        {/* ONE-TAP CONNECT PROMINENT BANNER (For Mobile & Desktop Deep Links) */}
+        {hasVpnUri && (
+          <div className="mb-5 rounded-2xl border border-[#D9B96E]/30 bg-gradient-to-r from-[#102833] via-[#0D222C] to-[#0A1D26] p-4 shadow-lg shadow-black/40">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                  <span className="text-xs font-mono font-bold uppercase tracking-wider text-[#D9B96E]">
+                    Быстрое подключение
+                  </span>
+                </div>
+                <h4 className="font-serif font-bold text-base sm:text-lg text-[#F2F0E8]">
+                  Подключить в 1 клик на этом устройстве
+                </h4>
+                <p className="text-xs text-[#A8B4B7] leading-relaxed">
+                  Не нужно сканировать QR с этого же экрана. Нажмите кнопку ниже — приложение сразу откроется с настроенным профилем.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={handleOneClickConnect}
+                  className="w-full sm:w-auto flex items-center justify-center gap-2 bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] hover:from-[#F0D48D] hover:to-[#D9B96E] text-[#06141B] font-bold font-mono text-xs sm:text-sm uppercase tracking-wider py-3 px-5 rounded-xl shadow-lg shadow-[#D9B96E]/20 hover:shadow-[#D9B96E]/40 transition cursor-pointer"
+                >
+                  <Zap className="w-4 h-4 fill-current" />
+                  <span>Открыть в приложении</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Mobile AWG Helper Card */}
         {protocol === 'awg' && mobileOS && (
           <div className="mb-5 rounded-2xl border border-[#D9B96E]/30 bg-[#102833]/70 p-4">
-            <div className="flex items-center gap-2 text-sm font-semibold text-[#F2F0E8]">
-              <Smartphone className="w-4 h-4 text-[#D9B96E]" />
-              Установить на этот телефон
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-[#F2F0E8]">
+                <Smartphone className="w-4 h-4 text-[#D9B96E]" />
+                Установить на {osDisplayName}
+              </div>
+              <span className="text-[10px] font-mono text-[#D9B96E] bg-[#06141B] px-2 py-0.5 rounded-md border border-[#D9B96E]/30">
+                Без сканирования QR
+              </span>
             </div>
-            <ol className="mt-2 ml-5 list-decimal space-y-1 text-xs sm:text-sm leading-relaxed text-[#D9E1E3]">
+
+            <ol className="mt-2.5 ml-5 list-decimal space-y-1 text-xs sm:text-sm leading-relaxed text-[#D9E1E3]">
               {mobileOS === 'ios' ? (
                 <>
-                  <li>Нажмите «Скачать файл .conf» и откройте его в приложении «Файлы».</li>
-                  <li>Нажмите «Поделиться» и выберите AmneziaWG.</li>
-                  <li>Откройте AmneziaWG и включите добавленный профиль.</li>
+                  <li>Нажмите «Импортировать в AmneziaWG» (откроется меню «Поделиться»).</li>
+                  <li>Выберите значок <strong>AmneziaWG</strong> в списке приложений.</li>
+                  <li>В приложении переведите переключатель в положение ВКЛ.</li>
                 </>
               ) : (
                 <>
                   <li>Нажмите «Скачать файл .conf».</li>
-                  <li>В AmneziaWG нажмите <strong>+</strong> → «Импорт из файла или архива».</li>
-                  <li>Выберите файл из «Загрузки» и включите профиль.</li>
+                  <li>В приложении AmneziaWG нажмите <strong>+</strong> → «Импорт из файла или архива».</li>
+                  <li>Выберите файл из «Загрузки» и включите соединение.</li>
                 </>
               )}
             </ol>
-            <p className="mt-2 text-[11px] text-[#A8B4B7]">QR-код ниже нужен, если вы настраиваете другое устройство.</p>
-            <button
-              type="button"
-              onClick={handleDownload}
-              disabled={!isValidAwgConfig}
-              className="mt-3 w-full flex items-center justify-center gap-2 bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] text-[#06141B] font-bold font-mono text-sm uppercase tracking-wider py-3.5 px-4 rounded-xl shadow-lg shadow-[#D9B96E]/20 disabled:opacity-50"
-            >
-              <Download className="w-4 h-4" />
-              Скачать файл .conf
-            </button>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-3">
+              <button
+                type="button"
+                onClick={handleNativeShare}
+                disabled={!isValidAwgConfig}
+                className="w-full flex items-center justify-center gap-2 bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] text-[#06141B] font-bold font-mono text-xs sm:text-sm uppercase tracking-wider py-3 px-4 rounded-xl shadow-lg shadow-[#D9B96E]/20 disabled:opacity-50 cursor-pointer"
+              >
+                <Share2 className="w-4 h-4" />
+                <span>Импортировать в AmneziaWG</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownload}
+                disabled={!isValidAwgConfig}
+                className="w-full flex items-center justify-center gap-2 bg-[#06141B] hover:bg-[#102833] text-[#D9B96E] font-bold font-mono text-xs sm:text-sm uppercase tracking-wider py-3 px-4 rounded-xl border border-[#D9B96E]/40 transition disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="w-4 h-4" />
+                <span>Скачать .conf</span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -407,7 +567,7 @@ export function KeyModal({ keyData, onClose }: Props) {
             <button
               type="button"
               onClick={() => setProtocol('awg')}
-              className={`flex-1 flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-mono uppercase tracking-wider transition duration-200 ${
+              className={`flex-1 flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-mono uppercase tracking-wider transition duration-200 cursor-pointer ${
                 protocol === 'awg'
                   ? 'bg-[#102833] text-[#D9B96E] font-bold border border-[#D9B96E]/40 shadow-md shadow-black/40'
                   : 'text-[#A8B4B7] hover:text-[#F2F0E8] hover:bg-[#102833]/40 border border-transparent'
@@ -419,7 +579,7 @@ export function KeyModal({ keyData, onClose }: Props) {
             <button
               type="button"
               onClick={() => setProtocol('vpn')}
-              className={`flex-1 flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-mono uppercase tracking-wider transition duration-200 ${
+              className={`flex-1 flex items-center justify-center space-x-2 py-2.5 px-3 rounded-xl text-xs sm:text-sm font-mono uppercase tracking-wider transition duration-200 cursor-pointer ${
                 protocol === 'vpn'
                   ? 'bg-[#102833] text-[#D9B96E] font-bold border border-[#D9B96E]/40 shadow-md shadow-black/40'
                   : 'text-[#A8B4B7] hover:text-[#F2F0E8] hover:bg-[#102833]/40 border border-transparent'
@@ -440,7 +600,7 @@ export function KeyModal({ keyData, onClose }: Props) {
                 <>
                   <img src={mieruQrUrl} alt="QR-код подключения" className="w-48 h-48 sm:w-56 sm:h-56 object-contain rounded-lg" />
                   <span className="text-xs sm:text-sm text-slate-800 font-mono tracking-wider font-semibold mt-3 text-center">
-                    Сканируйте в Hiddify / NekoBox / Sing-box
+                    Сканируйте с другого экрана
                   </span>
                 </>
               ) : (
@@ -460,13 +620,13 @@ export function KeyModal({ keyData, onClose }: Props) {
                   </span>
                   <span className="text-xs text-[#A8B4B7] font-mono">{proxyScheme}</span>
                 </div>
-                <pre className="bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-56 md:max-h-64 font-mono scrollbar-thin leading-relaxed whitespace-pre-wrap break-all">
+                <pre className="bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-52 md:max-h-60 font-mono scrollbar-thin leading-relaxed whitespace-pre-wrap break-all">
                   {vpnUri}
                 </pre>
               </div>
 
               {/* Actions inside column */}
-              <div className="grid grid-cols-2 gap-3 mt-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
                 <button
                   onClick={handleCopy}
                   className="flex items-center justify-center space-x-2 bg-[#102833] text-[#F2F0E8] font-mono text-xs sm:text-sm uppercase tracking-wider py-3.5 px-3 rounded-xl border border-[#1C3945] hover:bg-[#1C3945] hover:border-emerald-500/50 transition cursor-pointer"
@@ -493,7 +653,7 @@ export function KeyModal({ keyData, onClose }: Props) {
                 <>
                   <img src={hysteriaQrUrl} alt="Hysteria 2 QR Code" className="w-48 h-48 sm:w-56 sm:h-56 object-contain rounded-lg" />
                   <span className="text-xs sm:text-sm text-slate-800 font-mono tracking-wider font-semibold mt-3 text-center">
-                    Сканируйте в v2rayNG / NekoBox / Shadowrocket
+                    Сканируйте с другого экрана
                   </span>
                 </>
               ) : (
@@ -513,13 +673,13 @@ export function KeyModal({ keyData, onClose }: Props) {
                   </span>
                   <span className="text-xs text-[#A8B4B7] font-mono">hysteria2://</span>
                 </div>
-                <pre className="bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-56 md:max-h-64 font-mono scrollbar-thin leading-relaxed whitespace-pre-wrap break-all">
+                <pre className="bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-52 md:max-h-60 font-mono scrollbar-thin leading-relaxed whitespace-pre-wrap break-all">
                   {vpnUri}
                 </pre>
               </div>
 
               {/* Actions inside column */}
-              <div className="grid grid-cols-2 gap-3 mt-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
                 <button
                   onClick={handleCopy}
                   className="flex items-center justify-center space-x-2 bg-[#102833] text-[#F2F0E8] font-mono text-xs sm:text-sm uppercase tracking-wider py-3.5 px-3 rounded-xl border border-[#1C3945] hover:bg-[#1C3945] hover:border-[#D9B96E]/50 transition cursor-pointer"
@@ -571,11 +731,11 @@ export function KeyModal({ keyData, onClose }: Props) {
                     <div className="bg-[#06141B] border border-[#1C3945] rounded-2xl p-4 min-h-32 flex flex-col items-center justify-center text-center">
                       <p className="text-sm text-[#F2F0E8]">Конфигурация содержит секретный ключ устройства.</p>
                       <p className="text-xs text-[#A8B4B7] mt-1">Показывайте её только если экран виден только вам.</p>
-                      <button type="button" onClick={() => setShowConfig((value) => !value)} className="mt-3 text-xs font-mono text-[#D9B96E] hover:text-[#F0D48D] underline underline-offset-4">
+                      <button type="button" onClick={() => setShowConfig((value) => !value)} className="mt-3 text-xs font-mono text-[#D9B96E] hover:text-[#F0D48D] underline underline-offset-4 cursor-pointer">
                         {showConfig ? 'Скрыть конфигурацию' : 'Показать конфигурацию'}
                       </button>
                     </div>
-                    {showConfig && <pre className="mt-2 bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-56 md:max-h-64 font-mono scrollbar-thin leading-relaxed">{cleanConfig}</pre>}
+                    {showConfig && <pre className="mt-2 bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-52 md:max-h-60 font-mono scrollbar-thin leading-relaxed">{cleanConfig}</pre>}
                   </div>
 
                   {/* Actions inside column */}
@@ -583,7 +743,7 @@ export function KeyModal({ keyData, onClose }: Props) {
                     <button
                       onClick={handleCopy}
                       disabled={!isValidAwgConfig}
-                      className={`${mobileOS ? 'hidden' : 'flex'} order-2 md:order-1 items-center justify-center space-x-2 bg-[#102833] text-[#F2F0E8] font-mono text-xs sm:text-sm uppercase tracking-wider py-3.5 px-3 rounded-xl border border-[#1C3945] hover:bg-[#1C3945] hover:border-[#D9B96E]/50 transition cursor-pointer`}
+                      className="flex items-center justify-center space-x-2 bg-[#102833] text-[#F2F0E8] font-mono text-xs sm:text-sm uppercase tracking-wider py-3.5 px-3 rounded-xl border border-[#1C3945] hover:bg-[#1C3945] hover:border-[#D9B96E]/50 transition cursor-pointer"
                     >
                       {copied ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-[#D9B96E]" />}
                       <span>{copied ? 'Скопировано!' : 'Скопировать конфиг'}</span>
@@ -592,7 +752,7 @@ export function KeyModal({ keyData, onClose }: Props) {
                     <button
                       onClick={handleDownload}
                       disabled={!isValidAwgConfig}
-                      className={`${mobileOS ? 'hidden' : 'flex'} order-1 md:order-2 items-center justify-center space-x-2 bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] hover:from-[#F0D48D] hover:to-[#D9B96E] text-[#06141B] font-bold font-mono text-xs sm:text-sm uppercase tracking-wider py-3.5 px-3 rounded-xl shadow-lg shadow-[#D9B96E]/20 hover:shadow-[#D9B96E]/40 transition cursor-pointer`}
+                      className="flex items-center justify-center space-x-2 bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] hover:from-[#F0D48D] hover:to-[#D9B96E] text-[#06141B] font-bold font-mono text-xs sm:text-sm uppercase tracking-wider py-3.5 px-3 rounded-xl shadow-lg shadow-[#D9B96E]/20 hover:shadow-[#D9B96E]/40 transition cursor-pointer"
                     >
                       <Download className="w-4 h-4" />
                       <span>Скачать конфиг</span>
@@ -617,7 +777,7 @@ export function KeyModal({ keyData, onClose }: Props) {
                 <div>
                   <button
                     onClick={() => setShowRawLogs(!showRawLogs)}
-                    className="flex items-center justify-between w-full text-sm font-mono text-[#A8B4B7] hover:text-[#D9B96E] py-1 transition"
+                    className="flex items-center justify-between w-full text-sm font-mono text-[#A8B4B7] hover:text-[#D9B96E] py-1 transition cursor-pointer"
                   >
                     <span>{showRawLogs ? 'Скрыть технический ответ узла' : 'Показать технический ответ узла'}</span>
                     {showRawLogs ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
@@ -661,13 +821,13 @@ export function KeyModal({ keyData, onClose }: Props) {
                       </span>
                       <span className="text-xs text-[#A8B4B7] font-mono">AmneziaVPN Client</span>
                     </div>
-                    <pre className="bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-56 md:max-h-64 font-mono scrollbar-thin leading-relaxed whitespace-pre-wrap break-all">
+                    <pre className="bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-52 md:max-h-60 font-mono scrollbar-thin leading-relaxed whitespace-pre-wrap break-all">
                       {vpnUri}
                     </pre>
                   </div>
 
                   {/* Actions inside column */}
-                  <div className="grid grid-cols-2 gap-3 mt-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4">
                     <button
                       onClick={handleCopy}
                       disabled={!hasVpnUri}
@@ -704,6 +864,119 @@ export function KeyModal({ keyData, onClose }: Props) {
           </>
         )}
 
+        {/* RECOMMENDED CLIENTS FOR THIS OS & PROTOCOL */}
+        <div className="mt-5 rounded-2xl border border-[#1C3945] bg-[#07171F] p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center space-x-2 min-w-0">
+              <Smartphone className="w-4 h-4 text-[#D9B96E] shrink-0" />
+              <h4 className="font-serif font-bold text-sm text-[#F2F0E8] truncate">
+                Рекомендуемые приложения для {osDisplayName}
+              </h4>
+            </div>
+            <span className="text-[10px] font-mono text-[#D9B96E] bg-[#06141B] px-2 py-0.5 rounded-md border border-[#D9B96E]/30 shrink-0">
+              {keyData.protocol ? keyData.protocol.toUpperCase() : 'VPN'}
+            </span>
+          </div>
+
+          {/* Quick Steps Guide */}
+          <div className="p-2.5 rounded-xl bg-[#0A1D26] border border-[#1C3945]/70 text-xs text-[#D9E1E3] space-y-1">
+            <span className="font-mono text-[10px] text-[#8C9BA0] uppercase tracking-wider block">
+              Порядок подключения:
+            </span>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-3 text-[11px] sm:text-xs">
+              {connectionSteps.map((step, idx) => (
+                <div key={idx} className="flex items-center gap-1.5">
+                  <span className="w-4 h-4 rounded-full bg-[#102833] text-[#D9B96E] text-[10px] font-mono font-bold flex items-center justify-center shrink-0 border border-[#D9B96E]/40">
+                    {idx + 1}
+                  </span>
+                  <span>{step}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* App Cards Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {recommendedApps.map((app) => (
+              <div
+                key={app.id}
+                className={`p-3 rounded-xl border flex flex-col justify-between ${
+                  app.isPrimary
+                    ? 'border-[#D9B96E]/50 bg-[#102833]/60'
+                    : 'border-[#1C3945] bg-[#0A1D26]'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center justify-between gap-1 mb-1">
+                    <span className="font-serif font-bold text-xs sm:text-sm text-[#F2F0E8] truncate">
+                      {app.name}
+                    </span>
+                    <span className={`text-[9px] font-mono font-bold uppercase tracking-wider px-1.5 py-0.2 rounded shrink-0 ${app.badgeColor}`}>
+                      {app.badge}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-[#8C9BA0] leading-snug line-clamp-2">
+                    {app.description}
+                  </p>
+                </div>
+
+                <div className="mt-2.5 pt-2 border-t border-[#1C3945]/60 flex items-center justify-between text-xs">
+                  {app.supportsDeepLink && hasVpnUri ? (
+                    <button
+                      type="button"
+                      onClick={handleOneClickConnect}
+                      className="text-[#D9B96E] hover:text-[#F0D48D] font-mono text-[11px] font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <Zap className="w-3 h-3 fill-current" />
+                      <span>Открыть в 1 клик</span>
+                    </button>
+                  ) : (
+                    <span className="text-[#718187] text-[10px] font-mono">
+                      Импорт через файл или QR
+                    </span>
+                  )}
+
+                  <div className="flex items-center space-x-1.5">
+                    {app.appStoreUrl && (
+                      <a
+                        href={app.appStoreUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[10px] font-mono text-[#6EA8C4] hover:text-[#F2F0E8] flex items-center gap-0.5 underline underline-offset-2"
+                      >
+                        <span>App Store</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    )}
+                    {app.googlePlayUrl && (
+                      <a
+                        href={app.googlePlayUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[10px] font-mono text-[#6EA8C4] hover:text-[#F2F0E8] flex items-center gap-0.5 underline underline-offset-2"
+                      >
+                        <span>Google Play</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    )}
+                    {app.websiteUrl && (
+                      <a
+                        href={app.websiteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-[10px] font-mono text-[#6EA8C4] hover:text-[#F2F0E8] flex items-center gap-0.5 underline underline-offset-2"
+                      >
+                        <span>Скачать</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* Ari Quick Tip & FAQ Link with Rotating Golden Sheen Border */}
         <div className="mt-5 gold-rotating-border">
           <div className="gold-rotating-border-content p-3.5 flex flex-col sm:flex-row items-center justify-between gap-3">
@@ -711,11 +984,11 @@ export function KeyModal({ keyData, onClose }: Props) {
               <MascotAvatar size="xs" withGlow={false} />
               <div className="text-xs text-[#D9E1E3] font-sans">
                 {isJsonProxy ? (
-                  <span>Отсканируйте QR в Hiddify / NekoBox / Sing-box или скопируйте ссылку <code>{proxyScheme}</code>.</span>
+                  <span>Нажмите «Подключить в 1 клик» для Happ или скопируйте ссылку <code>{proxyScheme}</code>.</span>
                 ) : isHysteria ? (
-                  <span>Отсканируйте QR в v2rayNG / NekoBox / Shadowrocket или скопируйте ссылку <code>hysteria2://</code>.</span>
+                  <span>Нажмите «Подключить в 1 клик» для Happ / Shadowrocket или скопируйте ссылку <code>hysteria2://</code>.</span>
                 ) : (
-                  <span>Отсканируйте QR в приложении AmneziaWG на телефоне или сохраните .conf для ПК.</span>
+                  <span>Нажмите «Импортировать в AmneziaWG» на телефоне или сохраните .conf для компьютера.</span>
                 )}
                 <span className="ml-2 font-serif font-bold text-[#D9B96E] whitespace-nowrap">— Ари</span>
               </div>
