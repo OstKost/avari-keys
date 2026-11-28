@@ -1025,3 +1025,65 @@ func TestNodeBlockedStorageAndIncidentNews(t *testing.T) {
 	}
 }
 
+func TestNodePortProfileStorage(t *testing.T) {
+	tmpDir, err := os.MkdirTemp("", "avari-ports-*")
+	if err != nil {
+		t.Fatalf("failed to create temp dir: %v", err)
+	}
+	defer os.RemoveAll(tmpDir)
+
+	dbPath := filepath.Join(tmpDir, "ports_test.db")
+	store, err := storage.NewSQLiteStorage(dbPath)
+	if err != nil {
+		t.Fatalf("failed to init storage: %v", err)
+	}
+	defer store.Close()
+
+	ctx := context.Background()
+
+	// 1. Create a node without explicit ports -> should default to classic_awg (443, 8443)
+	node, err := store.CreateNode(ctx, "Port Test Node", "direct", "DEU", "https://hetzner.com", "http://127.0.0.1:8081", "key123", false, false, true)
+	if err != nil {
+		t.Fatalf("failed to create node: %v", err)
+	}
+	if node.PortProfile != "classic_awg" || node.AWGPort != 443 || node.HysteriaPort != 8443 {
+		t.Fatalf("expected default classic_awg (443, 8443), got %+v", node)
+	}
+
+	// 2. Update to stealth_quic profile (51820, 443)
+	if err := store.UpdateNodePorts(ctx, node.ID, "stealth_quic", 51820, 443); err != nil {
+		t.Fatalf("failed to update node ports: %v", err)
+	}
+
+	fetched, err := store.GetNodeByID(ctx, node.ID)
+	if err != nil {
+		t.Fatalf("failed to get node by ID: %v", err)
+	}
+	if fetched.PortProfile != "stealth_quic" || fetched.AWGPort != 51820 || fetched.HysteriaPort != 443 {
+		t.Fatalf("expected stealth_quic (51820, 443), got %+v", fetched)
+	}
+
+	// 3. Update to custom profile
+	if err := store.UpdateNodePorts(ctx, node.ID, "custom", 55555, 9443); err != nil {
+		t.Fatalf("failed to update node to custom ports: %v", err)
+	}
+
+	fetchedCustom, err := store.GetNodeByID(ctx, node.ID)
+	if err != nil {
+		t.Fatalf("failed to get node: %v", err)
+	}
+	if fetchedCustom.PortProfile != "custom" || fetchedCustom.AWGPort != 55555 || fetchedCustom.HysteriaPort != 9443 {
+		t.Fatalf("expected custom (55555, 9443), got %+v", fetchedCustom)
+	}
+
+	// 4. Check ListActiveNodesPublic
+	publicNodes, err := store.ListActiveNodesPublic(ctx)
+	if err != nil {
+		t.Fatalf("failed to list active public nodes: %v", err)
+	}
+	if len(publicNodes) != 1 || publicNodes[0].PortProfile != "custom" || publicNodes[0].AWGPort != 55555 || publicNodes[0].HysteriaPort != 9443 {
+		t.Fatalf("unexpected public nodes output: %+v", publicNodes)
+	}
+}
+
+
