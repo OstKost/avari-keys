@@ -37,3 +37,82 @@ func TestConfigureSlaveRoutesRejectsPlainHTTPBackup(t *testing.T) {
 		t.Fatal("expected plain HTTP backup to be rejected")
 	}
 }
+
+func TestCreateClientUsesBackupOnlyOnTransportFailure(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":"client already exists"}`))
+	}))
+	backup := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-API-Key") != "test-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"name":"test-client","config":"[Interface]","qr_code":"base64"}`))
+	}))
+	defer backup.Close()
+
+	c := NewSlaveClient(primary.URL, "test-key")
+	c.backup = &SlaveClient{baseURL: backup.URL, apiKey: "test-key", httpClient: backup.Client()}
+
+	// 1. Primary returns HTTP 400 - must NOT fallback
+	if resp, err := c.CreateClient(context.Background(), "test-client", false); err == nil || resp != nil {
+		t.Fatal("HTTP application error must not trigger fallback")
+	}
+
+	// 2. Primary closed (transport failure) - MUST fallback to backup
+	primary.Close()
+	resp, err := c.CreateClient(context.Background(), "test-client", false)
+	if err != nil || resp == nil || resp.Name != "test-client" {
+		t.Fatalf("expected successful creation via backup: resp=%+v err=%v", resp, err)
+	}
+}
+
+func TestOperationsUseBackupOnTransportFailure(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	primaryURL := primary.URL
+	primary.Close() // immediately closed to simulate transport failure
+
+	var getCalled, deleteCalled, restartCalled bool
+	backup := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-API-Key") != "test-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/clients/c1":
+			if r.Method == http.MethodGet {
+				getCalled = true
+				_, _ = w.Write([]byte(`{"name":"c1","config":"[Interface]"}`))
+			} else if r.Method == http.MethodDelete {
+				deleteCalled = true
+				w.WriteHeader(http.StatusOK)
+			}
+		case "/api/v1/restart":
+			restartCalled = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer backup.Close()
+
+	c := NewSlaveClient(primaryURL, "test-key")
+	c.backup = &SlaveClient{baseURL: backup.URL, apiKey: "test-key", httpClient: backup.Client()}
+
+	resp, err := c.GetClient(context.Background(), "c1")
+	if err != nil || resp == nil || resp.Name != "c1" || !getCalled {
+		t.Fatalf("GetClient failed via backup: resp=%+v err=%v", resp, err)
+	}
+
+	if err := c.DeleteClient(context.Background(), "c1"); err != nil || !deleteCalled {
+		t.Fatalf("DeleteClient failed via backup: err=%v", err)
+	}
+
+	if err := c.Restart(context.Background()); err != nil || !restartCalled {
+		t.Fatalf("Restart failed via backup: err=%v", err)
+	}
+}

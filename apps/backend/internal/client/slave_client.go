@@ -54,26 +54,52 @@ func NewSlaveClient(baseURL, apiKey string) *SlaveClient {
 	return c
 }
 
-// CheckHealth verifies connection to the Slave API node.
-func (c *SlaveClient) CheckHealth(ctx context.Context) (*models.HealthResponse, error) {
+func executeWithFallback[T any](c *SlaveClient, ctx context.Context, customTimeout time.Duration, op func(target *SlaveClient, reqCtx context.Context) (T, error)) (T, error) {
 	if c.backup == nil {
-		return c.checkHealth(ctx)
+		return op(c, ctx)
 	}
-	ctx, finish := context.WithTimeout(ctx, sharedHTTPClient.Timeout)
-	defer finish()
-	deadline, _ := ctx.Deadline()
-	budget := time.Until(deadline)
-	primaryCtx, cancel := context.WithTimeout(ctx, budget/2)
-	health, err := c.checkHealth(primaryCtx)
-	cancel()
-	var networkErr *net.OpError
-	if ctx.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkErr)) {
-		health, err = c.backup.checkHealth(ctx)
-		if err == nil {
-			health.ViaBackup = true
+
+	timeout := customTimeout
+	if timeout <= 0 {
+		timeout = sharedHTTPClient.Timeout
+	}
+	if d, ok := ctx.Deadline(); ok {
+		if remaining := time.Until(d); remaining < timeout {
+			timeout = remaining
 		}
 	}
-	return health, err
+	ctxWithTimeout, finish := context.WithTimeout(ctx, timeout)
+	defer finish()
+
+	deadline, _ := ctxWithTimeout.Deadline()
+	budget := time.Until(deadline)
+	primaryCtx, cancel := context.WithTimeout(ctxWithTimeout, budget/2)
+	result, err := op(c, primaryCtx)
+	cancel()
+
+	var networkErr *net.OpError
+	if ctxWithTimeout.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkErr)) {
+		return op(c.backup, ctxWithTimeout)
+	}
+	return result, err
+}
+
+func executeVoidWithFallback(c *SlaveClient, ctx context.Context, customTimeout time.Duration, op func(target *SlaveClient, reqCtx context.Context) error) error {
+	_, err := executeWithFallback(c, ctx, customTimeout, func(target *SlaveClient, reqCtx context.Context) (struct{}, error) {
+		return struct{}{}, op(target, reqCtx)
+	})
+	return err
+}
+
+// CheckHealth verifies connection to the Slave API node.
+func (c *SlaveClient) CheckHealth(ctx context.Context) (*models.HealthResponse, error) {
+	return executeWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) (*models.HealthResponse, error) {
+		health, err := target.checkHealth(reqCtx)
+		if err == nil && target == c.backup {
+			health.ViaBackup = true
+		}
+		return health, err
+	})
 }
 
 func (c *SlaveClient) checkHealth(ctx context.Context) (*models.HealthResponse, error) {
@@ -103,6 +129,12 @@ func (c *SlaveClient) checkHealth(ctx context.Context) (*models.HealthResponse, 
 
 // CreateClient requests the Slave to create a new client config.
 func (c *SlaveClient) CreateClient(ctx context.Context, clientName string, psk bool, protocol ...string) (*models.ClientResponse, error) {
+	return executeWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) (*models.ClientResponse, error) {
+		return target.createClient(reqCtx, clientName, psk, protocol...)
+	})
+}
+
+func (c *SlaveClient) createClient(ctx context.Context, clientName string, psk bool, protocol ...string) (*models.ClientResponse, error) {
 	proto := "awg"
 	if len(protocol) > 0 && protocol[0] != "" {
 		proto = protocol[0]
@@ -144,6 +176,12 @@ func (c *SlaveClient) CreateClient(ctx context.Context, clientName string, psk b
 
 // GetClient retrieves the config and QR code for an existing client from Slave.
 func (c *SlaveClient) GetClient(ctx context.Context, clientName string, protocol ...string) (*models.ClientResponse, error) {
+	return executeWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) (*models.ClientResponse, error) {
+		return target.getClient(reqCtx, clientName, protocol...)
+	})
+}
+
+func (c *SlaveClient) getClient(ctx context.Context, clientName string, protocol ...string) (*models.ClientResponse, error) {
 	url := fmt.Sprintf("%s/api/v1/clients/%s", c.baseURL, clientName)
 	if len(protocol) > 0 && protocol[0] != "" {
 		url += fmt.Sprintf("?protocol=%s", protocol[0])
@@ -175,6 +213,12 @@ func (c *SlaveClient) GetClient(ctx context.Context, clientName string, protocol
 
 // DeleteClient requests the Slave to delete a client config.
 func (c *SlaveClient) DeleteClient(ctx context.Context, clientName string, protocol ...string) error {
+	return executeVoidWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) error {
+		return target.deleteClient(reqCtx, clientName, protocol...)
+	})
+}
+
+func (c *SlaveClient) deleteClient(ctx context.Context, clientName string, protocol ...string) error {
 	suffix := ""
 	if len(protocol) > 0 && protocol[0] == "vless" {
 		health, err := c.CheckHealth(ctx)
@@ -208,6 +252,12 @@ func (c *SlaveClient) DeleteClient(ctx context.Context, clientName string, proto
 
 // GetStats fetches statistical information from the node.
 func (c *SlaveClient) GetStats(ctx context.Context) (*models.StatsSummaryResponse, error) {
+	return executeWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) (*models.StatsSummaryResponse, error) {
+		return target.getStats(reqCtx)
+	})
+}
+
+func (c *SlaveClient) getStats(ctx context.Context) (*models.StatsSummaryResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/stats", nil)
 	if err != nil {
 		return nil, err
@@ -235,6 +285,12 @@ func (c *SlaveClient) GetStats(ctx context.Context) (*models.StatsSummaryRespons
 
 // Restart requests the Slave to restart the AmneziaWG service.
 func (c *SlaveClient) Restart(ctx context.Context) error {
+	return executeVoidWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) error {
+		return target.restart(reqCtx)
+	})
+}
+
+func (c *SlaveClient) restart(ctx context.Context) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/api/v1/restart", nil)
 	if err != nil {
 		return err
@@ -257,6 +313,12 @@ func (c *SlaveClient) Restart(ctx context.Context) error {
 
 // Backup requests the Slave to create and return a backup archive.
 func (c *SlaveClient) Backup(ctx context.Context) (*models.BackupResponse, error) {
+	return executeWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) (*models.BackupResponse, error) {
+		return target.doBackup(reqCtx)
+	})
+}
+
+func (c *SlaveClient) doBackup(ctx context.Context) (*models.BackupResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/backup", nil)
 	if err != nil {
 		return nil, err
@@ -284,6 +346,12 @@ func (c *SlaveClient) Backup(ctx context.Context) (*models.BackupResponse, error
 
 // Restore sends a backup archive to the Slave to restore configurations.
 func (c *SlaveClient) Restore(ctx context.Context, backupData string) error {
+	return executeVoidWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) error {
+		return target.restore(reqCtx, backupData)
+	})
+}
+
+func (c *SlaveClient) restore(ctx context.Context, backupData string) error {
 	body, err := json.Marshal(models.RestoreNodeRequest{BackupData: backupData})
 	if err != nil {
 		return err
@@ -312,6 +380,12 @@ func (c *SlaveClient) Restore(ctx context.Context, backupData string) error {
 
 // GetCascadeEgress retrieves the active and available egress interfaces for a cascade node.
 func (c *SlaveClient) GetCascadeEgress(ctx context.Context) (*models.EgressStatusResponse, error) {
+	return executeWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) (*models.EgressStatusResponse, error) {
+		return target.getCascadeEgress(reqCtx)
+	})
+}
+
+func (c *SlaveClient) getCascadeEgress(ctx context.Context) (*models.EgressStatusResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/cascade/egress", nil)
 	if err != nil {
 		return nil, err
@@ -339,6 +413,12 @@ func (c *SlaveClient) GetCascadeEgress(ctx context.Context) (*models.EgressStatu
 
 // SwitchCascadeEgress requests the Slave to switch active egress interface (e.g. 'awg1' or 'awg3').
 func (c *SlaveClient) SwitchCascadeEgress(ctx context.Context, devName string) error {
+	return executeVoidWithFallback(c, ctx, 45*time.Second, func(target *SlaveClient, reqCtx context.Context) error {
+		return target.switchCascadeEgress(reqCtx, devName)
+	})
+}
+
+func (c *SlaveClient) switchCascadeEgress(ctx context.Context, devName string) error {
 	body, err := json.Marshal(models.SwitchEgressRequest{Interface: devName})
 	if err != nil {
 		return err
@@ -369,6 +449,12 @@ func (c *SlaveClient) SwitchCascadeEgress(ctx context.Context, devName string) e
 
 // RestartCascadeEgress requests the Slave to restart a stalled/frozen egress interface (e.g. 'awg1').
 func (c *SlaveClient) RestartCascadeEgress(ctx context.Context, devName string) error {
+	return executeVoidWithFallback(c, ctx, 45*time.Second, func(target *SlaveClient, reqCtx context.Context) error {
+		return target.restartCascadeEgress(reqCtx, devName)
+	})
+}
+
+func (c *SlaveClient) restartCascadeEgress(ctx context.Context, devName string) error {
 	body, err := json.Marshal(models.SwitchEgressRequest{Interface: devName})
 	if err != nil {
 		return err
@@ -399,6 +485,12 @@ func (c *SlaveClient) RestartCascadeEgress(ctx context.Context, devName string) 
 
 // NetworkProbes returns only the configured and cached probes from the gateway.
 func (c *SlaveClient) NetworkProbes(ctx context.Context) ([]models.NetworkProbe, error) {
+	return executeWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) ([]models.NetworkProbe, error) {
+		return target.networkProbes(reqCtx)
+	})
+}
+
+func (c *SlaveClient) networkProbes(ctx context.Context) ([]models.NetworkProbe, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/network/probes", nil)
 	if err != nil {
 		return nil, err
@@ -421,6 +513,12 @@ func (c *SlaveClient) NetworkProbes(ctx context.Context) ([]models.NetworkProbe,
 
 // ApplyFirewall requests the Slave to apply (or clear) the torrent traffic filter mode.
 func (c *SlaveClient) ApplyFirewall(ctx context.Context, mode models.TrafficPolicy) error {
+	return executeVoidWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) error {
+		return target.applyFirewall(reqCtx, mode)
+	})
+}
+
+func (c *SlaveClient) applyFirewall(ctx context.Context, mode models.TrafficPolicy) error {
 	body, err := json.Marshal(models.TrafficPolicyRequest{Mode: mode})
 	if err != nil {
 		return err
@@ -449,6 +547,12 @@ func (c *SlaveClient) ApplyFirewall(ctx context.Context, mode models.TrafficPoli
 
 // ApplyFirewallBlocklist pushes the torrent domain blocklist to the Slave.
 func (c *SlaveClient) ApplyFirewallBlocklist(ctx context.Context, domains []string) error {
+	return executeVoidWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) error {
+		return target.applyFirewallBlocklist(reqCtx, domains)
+	})
+}
+
+func (c *SlaveClient) applyFirewallBlocklist(ctx context.Context, domains []string) error {
 	body, err := json.Marshal(models.TorrentBlocklistApplyRequest{Domains: domains})
 	if err != nil {
 		return err
@@ -477,6 +581,12 @@ func (c *SlaveClient) ApplyFirewallBlocklist(ctx context.Context, domains []stri
 
 // GetFirewallStatus fetches the local firewall state from the Slave.
 func (c *SlaveClient) GetFirewallStatus(ctx context.Context) (*models.FirewallStatusResponse, error) {
+	return executeWithFallback(c, ctx, 0, func(target *SlaveClient, reqCtx context.Context) (*models.FirewallStatusResponse, error) {
+		return target.getFirewallStatus(reqCtx)
+	})
+}
+
+func (c *SlaveClient) getFirewallStatus(ctx context.Context) (*models.FirewallStatusResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.baseURL+"/api/v1/firewall", nil)
 	if err != nil {
 		return nil, err
