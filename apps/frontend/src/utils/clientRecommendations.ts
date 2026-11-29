@@ -54,6 +54,17 @@ export const AVARI_GATE_APP: AppRecommendation = {
   supportsDeepLink: true,
 };
 
+export const AVARI_GATE_IOS_DEV_APP: AppRecommendation = {
+  id: 'avari-gate-ios',
+  name: 'Avari Gate for iOS',
+  badge: 'Скоро (В разработке)',
+  badgeColor: 'bg-purple-950/80 text-purple-300 border-purple-500/40',
+  isPrimary: false,
+  description: 'Фирменный клиент для iOS находится в активной разработке. Пока используйте проверенные приложения ниже.',
+  websiteUrl: 'https://ostkost.github.io/avari-gate/',
+  supportsDeepLink: false,
+};
+
 export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppRecommendation[] {
   // Protocol: Hysteria 2 or VLESS+Reality
   if (protocol === 'hysteria2' || protocol === 'vless') {
@@ -61,16 +72,11 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
       case 'ios':
         return [
           {
-            ...AVARI_GATE_APP,
-            isPrimary: true,
-            description: 'Фирменный клиент сети Avari с удобным импортом и поддержкой всех протоколов.',
-          },
-          {
             id: 'happ',
             name: 'Happ Proxy',
-            badge: 'В 1 клик (App Store)',
+            badge: 'Рекомендуется (В 1 клик)',
             badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-            isPrimary: false,
+            isPrimary: true,
             description: 'Бесплатный, быстрый клиент с автоматическим импортом в 1 клик и встроенными правилами обхода.',
             appStoreUrl: 'https://apps.apple.com/app/happ-proxy-utility/id6504287215',
             supportsDeepLink: true,
@@ -95,6 +101,7 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
             appStoreUrl: 'https://apps.apple.com/app/sing-box/id6451272673',
             supportsDeepLink: true,
           },
+          AVARI_GATE_IOS_DEV_APP,
         ];
 
       case 'android':
@@ -227,19 +234,16 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
       case 'ios':
         return [
           {
-            ...AVARI_GATE_APP,
-            isPrimary: true,
-          },
-          {
             id: 'singbox',
             name: 'Sing-box',
-            badge: 'App Store',
+            badge: 'Рекомендуется (App Store)',
             badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-            isPrimary: false,
+            isPrimary: true,
             description: 'Универсальное приложение для iOS с поддержкой Mieru и Reality.',
             appStoreUrl: 'https://apps.apple.com/app/sing-box/id6451272673',
             supportsDeepLink: true,
           },
+          AVARI_GATE_IOS_DEV_APP,
         ];
       default:
         return [
@@ -266,15 +270,11 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
     case 'ios':
       return [
         {
-          ...AVARI_GATE_APP,
-          isPrimary: true,
-        },
-        {
           id: 'amneziawg-ios',
           name: 'AmneziaWG',
-          badge: 'Классика',
+          badge: 'Рекомендуется (App Store)',
           badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-          isPrimary: false,
+          isPrimary: true,
           description: 'Официальное приложение с поддержкой обфускации заголовков AmneziaWG. Импорт через «Поделиться» или сканирование QR.',
           appStoreUrl: 'https://apps.apple.com/app/amneziawg/id6478942364',
           supportsDeepLink: false,
@@ -289,6 +289,7 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
           appStoreUrl: 'https://apps.apple.com/app/shadowrocket/id932747118',
           supportsDeepLink: true,
         },
+        AVARI_GATE_IOS_DEV_APP,
       ];
 
     case 'android':
@@ -353,7 +354,7 @@ export function getConnectionInstructions(protocol: ProtocolType, os: DetectedOS
   if (protocol === 'hysteria2' || protocol === 'vless') {
     if (os === 'ios') {
       return [
-        'Установите клиент Avari Gate (или Happ Proxy / Shadowrocket).',
+        'Установите бесплатный Happ Proxy (или Shadowrocket) из App Store.',
         'Нажмите «Подключить в 1 клик» — профиль откроется в приложении.',
         'В приложении переведите переключатель в положение ВКЛ.',
       ];
@@ -383,7 +384,7 @@ export function getConnectionInstructions(protocol: ProtocolType, os: DetectedOS
   // AWG
   if (os === 'ios') {
     return [
-      'Установите клиент Avari Gate или AmneziaWG из App Store.',
+      'Установите приложение AmneziaWG (или Shadowrocket) из App Store.',
       'Нажмите «Импортировать в AmneziaWG» (через меню «Поделиться») или скачайте файл .conf.',
       'В приложении активируйте туннель.',
     ];
