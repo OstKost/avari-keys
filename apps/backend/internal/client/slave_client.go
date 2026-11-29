@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -77,11 +78,28 @@ func executeWithFallback[T any](c *SlaveClient, ctx context.Context, customTimeo
 	result, err := op(c, primaryCtx)
 	cancel()
 
-	var networkErr *net.OpError
-	if ctxWithTimeout.Err() == nil && (errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkErr)) {
+	if ctxWithTimeout.Err() == nil && isTransportFailure(err) {
 		return op(c.backup, ctxWithTimeout)
 	}
 	return result, err
+}
+
+func isTransportFailure(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return true
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) {
+		return true
+	}
+	var netOpErr *net.OpError
+	if errors.As(err, &netOpErr) {
+		return true
+	}
+	return false
 }
 
 func executeVoidWithFallback(c *SlaveClient, ctx context.Context, customTimeout time.Duration, op func(target *SlaveClient, reqCtx context.Context) error) error {
