@@ -1,4 +1,4 @@
-.PHONY: all build test lint clean dev-ui dev-ui-mock dev-master dev-slave-mock check-ci
+.PHONY: all build test lint clean dev-ui dev-ui-mock dev-master dev-slave-mock check-ci build-cluster-ctl test-cluster-containers
 
 all: build
 
@@ -7,7 +7,7 @@ check-ci: lint test build-linux build-frontend
 	python3 scripts/check_private_inventory.py
 	@echo "==> All pre-flight CI checks PASSED!"
 
-build: build-backend build-linux build-frontend
+build: build-backend build-linux build-cluster-ctl build-frontend
 
 build-backend:
 	@echo "==> Building Native Go binaries..."
@@ -25,6 +25,14 @@ build-linux:
 	cp dist/linux-amd64/avari-master dist/avari-master
 	cp dist/linux-amd64/avari-slave dist/avari-slave
 
+build-cluster-ctl:
+	@echo "==> Building Cluster Orchestrator (avari-cluster-ctl)..."
+	mkdir -p dist/native dist/linux-amd64 dist/linux-arm64
+	cd deploy/cluster-ctl && CGO_ENABLED=0 go build -ldflags="-s -w" -o ../../dist/native/avari-cluster-ctl ./cmd/main.go
+	cd deploy/cluster-ctl && GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -ldflags="-s -w" -o ../../dist/linux-amd64/avari-cluster-ctl ./cmd/main.go
+	cd deploy/cluster-ctl && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -ldflags="-s -w" -o ../../dist/linux-arm64/avari-cluster-ctl ./cmd/main.go
+	cp dist/linux-amd64/avari-cluster-ctl dist/avari-cluster-ctl
+
 build-frontend:
 	@echo "==> Building Frontend SPA..."
 	if [ -d "apps/frontend" ] && [ -f "apps/frontend/package.json" ]; then \
@@ -33,12 +41,18 @@ build-frontend:
 
 
 test:
-	@echo "==> Running backend contract & unit tests..."
+	@echo "==> Running backend & cluster-ctl contract & unit tests..."
 	cd apps/backend && go test -v -race ./...
+	cd deploy/cluster-ctl && go test -v -race ./...
+
+test-cluster-containers:
+	@echo "==> Running isolated multi-container cluster tests..."
+	./scripts/test_cluster_containers.sh
 
 lint:
-	@echo "==> Linting backend & frontend..."
+	@echo "==> Linting backend, cluster-ctl & frontend..."
 	cd apps/backend && go vet ./...
+	cd deploy/cluster-ctl && go vet ./...
 	if [ -d "apps/frontend" ] && [ -f "apps/frontend/package.json" ]; then \
 		cd apps/frontend && npm run lint 2>/dev/null || true ; \
 	fi
