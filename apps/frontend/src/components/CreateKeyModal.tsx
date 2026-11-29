@@ -14,6 +14,8 @@ import {
   Sliders,
   ChevronDown,
   ChevronUp,
+  AlertTriangle,
+  Maximize2,
 } from 'lucide-react';
 import { User, NodePublic, ProtocolType } from '../types';
 import { formatNodeRouting, getCountryFlag } from '../utils/country';
@@ -54,38 +56,42 @@ const SCENARIO_GOALS: GoalConfig[] = [
   {
     id: 'smart',
     title: 'Умный режим',
-    subtitle: 'ИИ, работа, соцсети',
+    subtitle: 'Серверный сплит: банки РФ + зарубежный интернет',
     badge: 'Популярный',
     badgeBg: 'bg-purple-950/80',
     badgeColor: 'text-purple-300 border border-purple-500/40',
     icon: Sparkles,
     iconColor: 'text-purple-400',
-    preferredProtocols: ['hysteria2', 'vless', 'awg'],
-    preferredNodeType: 'direct',
+    preferredProtocols: ['awg', 'hysteria2', 'vless'],
+    preferredNodeType: 'cascade',
     splitTunnelingDefault: true,
-    description: 'Для ChatGPT, Claude, зарубежных ресурсов и соцсетей с автоматическим пропуском российских сервисов напрямую.',
-    reason: 'Минимальная задержка и высокая скорость к зарубежным серверам и нейросетям.',
+    description:
+      'Трафик автоматически разделяется на сервере в Москве: российские сервисы (Госуслуги, Сбер, банки, Avito, Кинопоиск) открываются напрямую с московского IP на полной скорости. Зарубежные сайты, YouTube и нейросети — через Европу. Дополнительно настраивать клиент не требуется.',
+    reason:
+      'Оптимально для повседневной жизни: доступ ко всем российским и зарубежным ресурсам без переключения VPN.',
   },
   {
     id: 'speed',
     title: 'Ультра-скорость',
-    subtitle: 'YouTube 4K, игры, стриминг',
+    subtitle: 'YouTube 4K, стриминг, игры без задержек',
     badge: 'Макс. скорость',
     badgeBg: 'bg-amber-950/80',
     badgeColor: 'text-amber-300 border border-amber-500/40',
     icon: Zap,
     iconColor: 'text-amber-400',
-    preferredProtocols: ['hysteria2', 'awg'],
+    preferredProtocols: ['hysteria2', 'vless', 'awg'],
     preferredNodeType: 'direct',
     splitTunnelingDefault: true,
-    description: 'Мгновенная буферизация видео 4K, протокол на базе UDP с контролем перегрузок BBRv3.',
-    reason: 'Hysteria 2 на базе QUIC мгновенно восстанавливает потерянные пакеты и выжимает максимум из канала.',
+    description:
+      'Прямой скоростной протокол UDP на базе QUIC с BBRv3 перегрузками без промежуточного каскада. Минимальный пинг, мгновенная буферизация видео 4K и стабильное соединение для игр.',
+    reason:
+      'Hysteria 2 на базе QUIC обеспечивает минимальную задержку и выжимает максимум из интернет-канала.',
   },
   {
     id: 'stability',
     title: 'Надежность',
-    subtitle: 'Сотовые сети, LTE, поездки',
-    badge: 'Стабильный',
+    subtitle: 'Публичный Wi-Fi, отели, поездки',
+    badge: 'Изоляция 100%',
     badgeBg: 'bg-[#06141B]',
     badgeColor: 'text-[#D9B96E] border border-[#D9B96E]/40',
     icon: ShieldCheck,
@@ -93,13 +99,15 @@ const SCENARIO_GOALS: GoalConfig[] = [
     preferredProtocols: ['awg'],
     preferredNodeType: 'cascade',
     splitTunnelingDefault: false,
-    description: 'Двухкаскадный защищенный туннель через шлюз в РФ. Не боится блокировок сотовых операторов.',
-    reason: 'AmneziaWG с фирменной маскировкой заголовков (Jc/Jmin/Jmax) идеален для мобильных сетей.',
+    description:
+      '100% трафика направляется через зашифрованный каскадный шлюз без выхода в локальную сеть РФ. Полная анонимизация и защита от провайдеров в поездках.',
+    reason:
+      'AmneziaWG с фирменной маскировкой заголовков (Jc/Jmin/Jmax) идеален для нестабильных сотовых сетей и изоляции трафика.',
   },
   {
     id: 'stealth',
     title: 'Макс. скрытность',
-    subtitle: 'Строгие блокировки, Deep Bypass',
+    subtitle: 'Строгие фильтры, Deep Bypass',
     badge: 'Stealth TCP',
     badgeBg: 'bg-sky-950/80',
     badgeColor: 'text-sky-300 border border-sky-500/40',
@@ -108,8 +116,10 @@ const SCENARIO_GOALS: GoalConfig[] = [
     preferredProtocols: ['vless', 'mieru', 'awg'],
     preferredNodeType: 'direct',
     splitTunnelingDefault: false,
-    description: 'Мимикрия под легитимный TLS-трафик реальных сайтов (Apple/Microsoft). Работает даже при полном блокировании UDP.',
-    reason: 'VLESS+Reality невозможно отличить от обычного захода на зарубежные HTTPS-ресурсы.',
+    description:
+      'VLESS+Reality или Mieru. Прямая мимикрия под TLS-трафик реальных зарубежных ресурсов (Apple/Microsoft). Обход жестких блокировок при полном отключении протокола UDP.',
+    reason:
+      'VLESS+Reality невозможно отличить от обычного захода на зарубежные HTTPS-ресурсы.',
   },
 ];
 
@@ -490,13 +500,30 @@ export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props)
               </div>
             </div>
 
-            <button
-              onClick={onClose}
-              className="text-[#A8B4B7] hover:text-[#F2F0E8] p-2 rounded-xl hover:bg-[#102833] border border-transparent hover:border-[#1C3945] transition cursor-pointer shrink-0"
-              title="Закрыть"
-            >
-              <X className="w-5 h-5" />
-            </button>
+            <div className="flex items-center space-x-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (typeof window !== 'undefined') {
+                    window.history.pushState(null, '', '/keys/new');
+                    window.dispatchEvent(new PopStateEvent('popstate'));
+                  }
+                }}
+                className="text-[#A8B4B7] hover:text-[#D9B96E] p-2 rounded-xl hover:bg-[#102833] border border-transparent hover:border-[#1C3945] transition cursor-pointer shrink-0"
+                title="Развернуть на весь экран (отдельная страница)"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+
+              <button
+                onClick={onClose}
+                className="text-[#A8B4B7] hover:text-[#F2F0E8] p-2 rounded-xl hover:bg-[#102833] border border-transparent hover:border-[#1C3945] transition cursor-pointer shrink-0"
+                title="Закрыть"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
           </div>
 
           {/* Mode Segmented Switcher (Casual vs Expert) */}
@@ -731,6 +758,21 @@ export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props)
                     </div>
                   </div>
                 </div>
+
+                {/* Contextual Warning if user UNCHECKS Split Tunneling in Smart Mode */}
+                {!splitTunneling && goal === 'smart' && (
+                  <div className="bg-amber-950/40 border border-amber-500/50 text-amber-200 text-xs p-3.5 rounded-2xl flex items-start space-x-2.5 animate-in fade-in shadow-lg">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-amber-300">
+                        Внимание: вы отключили раздельное туннелирование
+                      </p>
+                      <p className="text-amber-200/90 leading-relaxed text-[11px]">
+                        Без фильтрации весь трафик пойдет целиком через заграничный узел. Российские банки и Госуслуги могут блокировать вход. Конфигурация переходит в режим <strong>«Надежность»</strong> (для каскада) или <strong>«Скорость»</strong> (для прямого подключения).
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* Step 4: DEVICE NAME & QUICK SUGGESTIONS */}
                 <div>

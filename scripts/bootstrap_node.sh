@@ -29,8 +29,9 @@
 #   DB_PATH         путь к SQLite Master (по умолчанию /opt/avari-keys/data/avari-master.db)
 #
 # Опциональные (необязательные) расширения:
-#   INSTALL_CADDY=1  установить Caddy и сгенерировать Caddyfile (требует DOMAIN)
-#   DOMAIN           публичный домен ноды (только вместе с INSTALL_CADDY=1)
+#   ENABLE_CASCADE_SPLIT=1  настроить серверный сплит-туннель (M0 Ingress -> РФ напрямую / зарубеж через каскад)
+#   INSTALL_CADDY=1         установить Caddy и сгенерировать Caddyfile (требует DOMAIN)
+#   DOMAIN                  публичный домен ноды (только вместе с INSTALL_CADDY=1)
 # ==============================================================================
 set -euo pipefail
 
@@ -143,6 +144,14 @@ EOF
 
     systemctl daemon-reload
     systemctl enable --now avari-slave
+
+    # Настройка серверного сплит-туннеля при необходимости (для каскадного узла Ingress M0)
+    if [[ "${ENABLE_CASCADE_SPLIT:-0}" == "1" ]]; then
+      echo ""
+      echo "🌐 Активация серверного сплит-туннелирования (Server-Side Split)..."
+      "$ROOT_DIR/scripts/setup_cascade_split.sh"
+    fi
+
     echo "✅ Slave-нода настроена."
     echo "   📡 Профиль портов: ${PORT_PROFILE}"
     echo "      - Hysteria 2:   ${HYSTERIA_PORT}/UDP"

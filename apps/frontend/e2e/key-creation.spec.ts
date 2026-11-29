@@ -18,45 +18,42 @@ test.describe('Mobile-First VPN Key Creation Flow', () => {
     const createKeyBtn = page.getByRole('button', { name: /Создать ключ|Подключить устройство/i }).first();
     await createKeyBtn.click();
 
-    const modal = page.locator('.modal-presence:not(.modal-leaving)').first();
-    await expect(modal.getByRole('heading', { name: /Подключить устройство/i })).toBeVisible();
-
     // 2. Casual mode should be default and visible
-    const casualTab = modal.locator('#wizard-mode-casual');
+    const casualTab = page.locator('#wizard-mode-casual').first();
     await expect(casualTab).toBeVisible();
 
     // 3. Verify 4 Goal Scenario cards are present
-    await expect(modal.getByText('Умный режим').first()).toBeVisible();
-    await expect(modal.getByText('Ультра-скорость').first()).toBeVisible();
-    await expect(modal.getByText('Надежность').first()).toBeVisible();
-    await expect(modal.getByText('Макс. скрытность').first()).toBeVisible();
+    await expect(page.getByText('Умный режим').first()).toBeVisible();
+    await expect(page.getByText('Ультра-скорость').first()).toBeVisible();
+    await expect(page.getByText('Надежность').first()).toBeVisible();
+    await expect(page.getByText('Макс. скрытность').first()).toBeVisible();
 
     // 4. Select "Ультра-скорость" goal
-    const speedGoal = modal.getByText('Ультра-скорость').first();
+    const speedGoal = page.getByText('Ультра-скорость').first();
     await speedGoal.click();
 
     // Verify Hysteria 2 protocol is automatically recommended
-    await expect(modal.getByText(/Рекомендованный протокол/i)).toBeVisible();
-    await expect(modal.getByText(/Hysteria 2/i).first()).toBeVisible();
+    await expect(page.getByText(/Рекомендованный/i).first()).toBeVisible();
+    await expect(page.getByText(/Hysteria 2/i).first()).toBeVisible();
 
     // 5. Verify Split Tunneling toggle is available
-    const splitToggle = modal.locator('#split-tunneling-toggle');
+    const splitToggle = page.locator('#split-tunneling-toggle').first();
     await expect(splitToggle).toBeVisible();
     await expect(splitToggle).toBeChecked();
 
     // 6. Test Quick Suggestion Chips for device name
-    const iphoneChip = modal.getByRole('button', { name: 'iPhone' });
+    const iphoneChip = page.getByRole('button', { name: 'iPhone' }).first();
     await expect(iphoneChip).toBeVisible();
     await iphoneChip.click();
 
-    const deviceInput = modal.locator('#device-name');
+    const deviceInput = page.locator('#device-name').first();
     await expect(deviceInput).toHaveValue('iPhone');
 
     // 7. Verify Client Guidance recommendation
-    await expect(modal.getByText(/Рекомендуемый клиент для/i)).toBeVisible();
+    await expect(page.getByText(/Рекомендуем/i).first()).toBeVisible();
 
     // 8. Submit and verify key creation
-    const submitBtn = modal.getByRole('button', { name: /Создать профиль/i });
+    const submitBtn = page.getByRole('button', { name: /Создать профиль/i }).first();
     await submitBtn.click();
 
     // KeyModal should open with One-Tap Connect button and Recommended Apps
@@ -69,49 +66,46 @@ test.describe('Mobile-First VPN Key Creation Flow', () => {
     const createKeyBtn = page.getByRole('button', { name: /Создать ключ|Подключить устройство/i }).first();
     await createKeyBtn.click();
 
-    const modal = page.locator('.modal-presence:not(.modal-leaving)').first();
-    await expect(modal.getByRole('heading', { name: /Подключить устройство/i })).toBeVisible();
-
     // Switch to Expert Mode
-    const expertTab = modal.locator('#wizard-mode-expert');
+    const expertTab = page.locator('#wizard-mode-expert').first();
     await expertTab.click();
 
     // 2. Test Device Name Quick Chips
-    const macChip = modal.getByRole('button', { name: 'MacBook' });
+    const macChip = page.getByRole('button', { name: 'MacBook' }).first();
     await expect(macChip).toBeVisible();
     await macChip.click();
 
-    const deviceInput = modal.locator('#device-name');
+    const deviceInput = page.locator('#device-name').first();
     await expect(deviceInput).toHaveValue('MacBook');
 
     // 3. AmneziaWG Protocol Default & PSK Visibility
-    const awgCard = modal.getByRole('button', { name: /^AmneziaWG/i });
+    const awgCard = page.getByRole('button', { name: /^AmneziaWG/i }).first();
     await expect(awgCard).toBeVisible();
 
     // Shadowrocket (PSK) option MUST be visible under AmneziaWG
-    const pskOption = modal.getByText(/Совместимость с Shadowrocket \(PSK\)/i);
+    const pskOption = page.getByText(/Совместимость с Shadowrocket \(PSK\)/i).first();
     await expect(pskOption).toBeVisible();
 
     // 4. Switch Protocol to Hysteria 2
-    const h2Card = modal.getByRole('button', { name: /^Hysteria 2/i });
+    const h2Card = page.getByRole('button', { name: /^Hysteria 2/i }).first();
     await h2Card.click();
 
     // PSK option MUST be hidden under Hysteria 2
     await expect(pskOption).not.toBeVisible();
 
     // Incompatible servers (e.g. Node 1) must show badge "Нет Hysteria 2"
-    const noH2Badge = modal.getByText(/Нет Hysteria 2/i).first();
+    const noH2Badge = page.getByText(/Нет Hysteria 2/i).first();
     await expect(noH2Badge).toBeVisible();
 
     // 5. Switch Protocol to VLESS+Reality
-    const vlessCard = modal.getByRole('button', { name: /^VLESS\+Reality/i });
+    const vlessCard = page.getByRole('button', { name: /^VLESS\+Reality/i }).first();
     await vlessCard.click();
 
     // PSK option MUST still be hidden under VLESS
     await expect(pskOption).not.toBeVisible();
 
     // Cascade servers must show badge "Нет VLESS+Reality"
-    const noVlessBadge = modal.getByText(/Нет VLESS\+Reality/i).first();
+    const noVlessBadge = page.getByText(/Нет VLESS\+Reality/i).first();
     await expect(noVlessBadge).toBeVisible();
 
     // 6. Switch back to AmneziaWG
@@ -119,12 +113,12 @@ test.describe('Mobile-First VPN Key Creation Flow', () => {
     await expect(pskOption).toBeVisible();
 
     // 7. Toggle PSK option
-    const pskCheckbox = modal.locator('#psk-toggle');
+    const pskCheckbox = page.locator('#psk-toggle').first();
     await pskCheckbox.click();
     await expect(pskCheckbox).toBeChecked();
 
     // 8. Submit and verify key creation
-    const submitBtn = modal.getByRole('button', { name: /Создать профиль/i });
+    const submitBtn = page.getByRole('button', { name: /Создать профиль/i }).first();
     await submitBtn.click();
 
     // Modal should close and KeyModal should show the device name
@@ -136,22 +130,61 @@ test.describe('Mobile-First VPN Key Creation Flow', () => {
     const createKeyBtn = page.getByRole('button', { name: /Создать ключ|Подключить устройство/i }).first();
     await createKeyBtn.click();
 
-    const modal = page.locator('.modal-presence:not(.modal-leaving)').first();
-    await expect(modal.getByRole('heading', { name: /Подключить устройство/i })).toBeVisible();
-
     // Switch to Expert Mode
-    const expertTab = modal.locator('#wizard-mode-expert');
+    const expertTab = page.locator('#wizard-mode-expert').first();
     await expertTab.click();
 
     // Select Hysteria 2
-    const h2Card = modal.getByRole('button', { name: /^Hysteria 2/i });
+    const h2Card = page.getByRole('button', { name: /^Hysteria 2/i }).first();
     await h2Card.click();
 
-    // Find first incompatible server card inside modal form and click it
-    const node1Card = modal.locator('form').getByText(/Каскад M0 \(Москва\) -> S1/i);
+    // Find first incompatible server card inside form and click it
+    const node1Card = page.locator('form').getByText(/Каскад M0 \(Москва\) -> S1/i).first();
     await node1Card.click();
 
     // Error notification must be displayed explaining that node doesn't support Hysteria 2
-    await expect(modal.getByText(/не поддерживает протокол Hysteria 2/i)).toBeVisible();
+    await expect(page.getByText(/не поддерживает протокол Hysteria 2/i).first()).toBeVisible();
+  });
+
+  test('dedicated full page /keys/new: displays split warning and floating category classifier', async ({ page }) => {
+    // Navigate directly to dedicated page /keys/new
+    await page.goto('/keys/new');
+
+    await expect(page.getByRole('heading', { name: /Подключить устройство/i })).toBeVisible();
+
+    // Verify back button is visible
+    const backBtn = page.getByRole('button', { name: /Назад к списку устройств/i });
+    await expect(backBtn).toBeVisible();
+
+    // In Smart mode, unchecking Split Tunneling displays warning alert
+    const smartGoal = page.getByText('Умный режим').first();
+    await smartGoal.click();
+
+    const splitToggle = page.locator('#split-tunneling-toggle');
+    await expect(splitToggle).toBeChecked();
+
+    // Uncheck Split Tunneling
+    await splitToggle.click();
+    await expect(splitToggle).not.toBeChecked();
+
+    // Warning alert should appear
+    await expect(page.getByText(/Внимание: вы отключили раздельное туннелирование/i)).toBeVisible();
+
+    // Check it back
+    await splitToggle.click();
+    await expect(splitToggle).toBeChecked();
+    await expect(page.getByText(/Внимание: вы отключили раздельное туннелирование/i)).not.toBeVisible();
+
+    // Switch to Expert Mode
+    const expertTab = page.locator('#wizard-mode-expert');
+    await expertTab.click();
+
+    // Floating category classifier must be visible in Expert mode
+    await expect(page.getByText(/Определенная категория сборки/i)).toBeVisible();
+    await expect(page.getByText(/Умный каскад/i)).toBeVisible();
+
+    // Click back to keys list
+    await backBtn.click();
+    await expect(page.getByRole('button', { name: /Подключить устройство/i }).first()).toBeVisible();
   });
 });

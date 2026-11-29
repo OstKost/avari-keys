@@ -19,6 +19,7 @@ import { TabType, AppMode, ADMIN_TABS, isAdminTab, resolveRouteFromUrl, tabToPat
 const TelegramMiniApp = lazy(() => import('./components/TelegramMiniApp').then((m) => ({ default: m.TelegramMiniApp })));
 const KeyModal = lazy(() => import('./components/KeyModal').then((m) => ({ default: m.KeyModal })));
 const CreateKeyModal = lazy(() => import('./components/CreateKeyModal').then((m) => ({ default: m.CreateKeyModal })));
+const CreateKeyPage = lazy(() => import('./components/CreateKeyPage').then((m) => ({ default: m.CreateKeyPage })));
 const TelegramProxyModal = lazy(() => import('./components/TelegramProxyModal').then((m) => ({ default: m.TelegramProxyModal })));
 const BillingReminderModal = lazy(() => import('./components/BillingReminderModal').then((m) => ({ default: m.BillingReminderModal })));
 
@@ -284,14 +285,14 @@ export default function App() {
   };
 
   const handleOpenCreateModal = () => {
-    setShowCreateModal(true);
+    navigateToTab('create-key');
     if (showOnboarding) {
       setOnboardingStep(2);
     }
   };
 
   useEffect(() => {
-    if (currentUser && activeTab === 'keys') {
+    if (currentUser && (activeTab === 'keys' || activeTab === 'create-key')) {
       loadDashboardData();
     }
   }, [currentUser, activeTab]);
@@ -844,6 +845,17 @@ export default function App() {
           )}
 
           <Suspense fallback={<Loader size="section" text="Загрузка раздела..." />}>
+            {activeTab === 'create-key' && (
+              <CreateKeyPage
+                nodes={nodes}
+                currentUser={currentUser}
+                onBack={() => navigateToTab('keys')}
+                onCreate={async (nodeId, devName, psk, proto) => {
+                  await handleCreateKey(nodeId, devName, psk, proto);
+                  navigateToTab('keys');
+                }}
+              />
+            )}
             {activeTab === 'dashboard' && (
               <NetworkDashboard
                 currentUser={currentUser}
