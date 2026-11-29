@@ -457,7 +457,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
         </div>
 
         <div className="text-center text-[11px] text-slate-600 pb-2">
-          Avari Keys • Telegram Mini App v1.15.0
+          Avari Keys • Telegram Mini App v1.16.0
         </div>
       </div>
     );

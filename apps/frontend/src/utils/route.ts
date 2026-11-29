@@ -1,5 +1,6 @@
 export type TabType = 
   | 'keys' 
+  | 'create-key'
   | 'dashboard' 
   | 'news' 
   | 'billing' 
@@ -23,11 +24,12 @@ export function isAdminTab(tab: TabType): boolean {
 }
 
 export function isClientTab(tab: TabType): boolean {
-  return CLIENT_TABS.includes(tab);
+  return tab === 'create-key' || CLIENT_TABS.includes(tab);
 }
 
 export const TAB_TITLES: Record<TabType, string> = {
   keys: 'Мои устройства — Avari Keys',
+  'create-key': 'Создание профиля — Avari Keys',
   dashboard: 'Статус сети — Avari Keys',
   news: 'Новости — Avari Keys',
   billing: 'Биллинг и взносы — Avari Keys',
@@ -56,6 +58,8 @@ export function tabToPath(tab: TabType, nodeId?: number | null): string {
   switch (tab) {
     case 'keys':
       return '/keys';
+    case 'create-key':
+      return '/keys/new';
     case 'dashboard':
       return '/dashboard';
     case 'news':
@@ -116,6 +120,11 @@ export function resolveRouteFromUrl(userRole?: string): ResolvedRoute {
       case '/keys':
         detectedTab = 'keys';
         break;
+      case '/keys/new':
+      case '/keys/create':
+      case '/create-key':
+        detectedTab = 'create-key';
+        break;
       case '/dashboard':
       case '/network':
         detectedTab = 'dashboard';
@@ -169,13 +178,15 @@ export function resolveRouteFromUrl(userRole?: string): ResolvedRoute {
   // 4. Hash match fallback (e.g. /#billing or /#news or #dashboard)
   if (!detectedTab && hash) {
     const validTabs: TabType[] = [
-      'keys', 'dashboard', 'news', 'billing', 'profile',
+      'keys', 'create-key', 'dashboard', 'news', 'billing', 'profile',
       'overview', 'nodes', 'users', 'all-keys', 'logs', 'settings', 'miniapp',
     ];
     if (validTabs.includes(hash as TabType)) {
       detectedTab = hash as TabType;
     } else if (hash === 'network') {
       detectedTab = 'dashboard';
+    } else if (hash === 'keys/new' || hash === 'create-key') {
+      detectedTab = 'create-key';
     } else if (hash === 'admin' || hash === 'admin/overview') {
       detectedTab = 'overview';
     } else if (hash === 'admin/keys' || hash === 'admin/all-keys') {
@@ -204,7 +215,7 @@ export function resolveRouteFromUrl(userRole?: string): ResolvedRoute {
     try {
       const saved = localStorage.getItem('avari_active_tab') as TabType | null;
       const validTabs: TabType[] = [
-        'keys', 'dashboard', 'news', 'billing', 'profile',
+        'keys', 'create-key', 'dashboard', 'news', 'billing', 'profile',
         'overview', 'nodes', 'users', 'all-keys', 'logs', 'settings', 'miniapp',
       ];
       if (saved && validTabs.includes(saved)) {
