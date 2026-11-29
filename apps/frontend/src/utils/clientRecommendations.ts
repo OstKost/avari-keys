@@ -43,6 +43,17 @@ export function getOSDisplayName(os: DetectedOS): string {
   }
 }
 
+export const AVARI_GATE_APP: AppRecommendation = {
+  id: 'avari-gate',
+  name: 'Avari Gate',
+  badge: '⭐ Фирменный клиент',
+  badgeColor: 'bg-[#102833] text-[#F0D48D] border border-[#D9B96E]/50',
+  isPrimary: true,
+  description: 'Официальный клиент нашей сети. Поддержка всех протоколов (AmneziaWG, Hysteria 2, Mieru, VLESS) и импорт профиля в 1 клик.',
+  websiteUrl: 'https://ostkost.github.io/avari-gate/',
+  supportsDeepLink: true,
+};
+
 export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppRecommendation[] {
   // Protocol: Hysteria 2 or VLESS+Reality
   if (protocol === 'hysteria2' || protocol === 'vless') {
@@ -50,11 +61,16 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
       case 'ios':
         return [
           {
+            ...AVARI_GATE_APP,
+            isPrimary: true,
+            description: 'Фирменный клиент сети Avari с удобным импортом и поддержкой всех протоколов.',
+          },
+          {
             id: 'happ',
             name: 'Happ Proxy',
-            badge: 'Рекомендуется (В 1 клик)',
+            badge: 'В 1 клик (App Store)',
             badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-            isPrimary: true,
+            isPrimary: false,
             description: 'Бесплатный, быстрый клиент с автоматическим импортом в 1 клик и встроенными правилами обхода.',
             appStoreUrl: 'https://apps.apple.com/app/happ-proxy-utility/id6504287215',
             supportsDeepLink: true,
@@ -84,11 +100,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
       case 'android':
         return [
           {
+            ...AVARI_GATE_APP,
+            isPrimary: true,
+          },
+          {
             id: 'happ',
             name: 'Happ Proxy',
-            badge: 'Рекомендуется (В 1 клик)',
+            badge: 'Рекомендуется (Google Play)',
             badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-            isPrimary: true,
+            isPrimary: false,
             description: 'Современный клиент с мгновенным импортом по кнопке «Подключить в 1 клик».',
             googlePlayUrl: 'https://play.google.com/store/apps/details?id=com.happproxy.app',
             supportsDeepLink: true,
@@ -118,11 +138,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
       case 'macos':
         return [
           {
+            ...AVARI_GATE_APP,
+            isPrimary: true,
+          },
+          {
             id: 'happ-mac',
             name: 'Happ Desktop / Sing-box',
-            badge: 'Рекомендуется',
+            badge: 'Альтернатива',
             badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-            isPrimary: true,
+            isPrimary: false,
             description: 'Удобное графическое приложение с импортом ссылки в 1 клик для macOS (Apple Silicon и Intel).',
             websiteUrl: 'https://github.com/SagerNet/sing-box/releases',
             supportsDeepLink: true,
@@ -130,7 +154,7 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
           {
             id: 'v2rayxs',
             name: 'V2RayXS / NekoBox',
-            badge: 'Альтернатива',
+            badge: 'Open Source',
             badgeColor: 'bg-[#102833] text-[#D9B96E] border-[#D9B96E]/40',
             isPrimary: false,
             description: 'Полнофункциональный GUI-клиент для прямого управления маршрутами.',
@@ -143,11 +167,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
       default:
         return [
           {
+            ...AVARI_GATE_APP,
+            isPrimary: true,
+          },
+          {
             id: 'happ-win',
             name: 'Happ Desktop / v2rayN',
-            badge: 'Рекомендуется',
+            badge: 'Альтернатива',
             badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-            isPrimary: true,
+            isPrimary: false,
             description: 'Быстрый клиент для Windows с поддержкой Hysteria 2, VLESS+Reality и системного прокси.',
             websiteUrl: 'https://github.com/2dust/v2rayN/releases',
             supportsDeepLink: true,
@@ -172,11 +200,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
       case 'android':
         return [
           {
+            ...AVARI_GATE_APP,
+            isPrimary: true,
+          },
+          {
             id: 'nekobox',
             name: 'NekoBox for Android',
-            badge: 'Рекомендуется',
+            badge: 'Альтернатива',
             badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-            isPrimary: true,
+            isPrimary: false,
             description: 'Поддерживает протокол Mieru и прямое сканирование QR-кода.',
             websiteUrl: 'https://github.com/MatsuriDayo/NekoBoxForAndroid/releases',
             supportsDeepLink: true,
@@ -184,7 +216,7 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
           {
             id: 'mieru-android',
             name: 'Mieru Official',
-            badge: 'Официальный',
+            badge: 'Официальный core',
             badgeColor: 'bg-[#102833] text-[#D9B96E] border-[#D9B96E]/40',
             isPrimary: false,
             description: 'Официальное приложение Mieru для Android.',
@@ -195,11 +227,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
       case 'ios':
         return [
           {
+            ...AVARI_GATE_APP,
+            isPrimary: true,
+          },
+          {
             id: 'singbox',
             name: 'Sing-box',
-            badge: 'Рекомендуется',
+            badge: 'App Store',
             badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-            isPrimary: true,
+            isPrimary: false,
             description: 'Универсальное приложение для iOS с поддержкой Mieru и Reality.',
             appStoreUrl: 'https://apps.apple.com/app/sing-box/id6451272673',
             supportsDeepLink: true,
@@ -208,11 +244,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
       default:
         return [
           {
+            ...AVARI_GATE_APP,
+            isPrimary: true,
+          },
+          {
             id: 'mieru-desktop',
             name: 'Mieru GUI / NekoRay',
-            badge: 'Рекомендуется',
+            badge: 'Альтернатива',
             badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-            isPrimary: true,
+            isPrimary: false,
             description: 'Клиент Mieru с авто-маршрутизацией для десктопных систем.',
             websiteUrl: 'https://github.com/enfein/mieru/releases',
             supportsDeepLink: false,
@@ -226,11 +266,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
     case 'ios':
       return [
         {
+          ...AVARI_GATE_APP,
+          isPrimary: true,
+        },
+        {
           id: 'amneziawg-ios',
           name: 'AmneziaWG',
-          badge: 'Рекомендуется',
+          badge: 'Классика',
           badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-          isPrimary: true,
+          isPrimary: false,
           description: 'Официальное приложение с поддержкой обфускации заголовков AmneziaWG. Импорт через «Поделиться» или сканирование QR.',
           appStoreUrl: 'https://apps.apple.com/app/amneziawg/id6478942364',
           supportsDeepLink: false,
@@ -250,11 +294,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
     case 'android':
       return [
         {
+          ...AVARI_GATE_APP,
+          isPrimary: true,
+        },
+        {
           id: 'amneziawg-android',
           name: 'AmneziaWG for Android',
-          badge: 'Рекомендуется',
+          badge: 'Классика',
           badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-          isPrimary: true,
+          isPrimary: false,
           description: 'Официальное приложение AmneziaWG. Импортирует скачанный файл .conf или открывает через меню «Поделиться».',
           googlePlayUrl: 'https://play.google.com/store/apps/details?id=org.amnezia.awg',
           websiteUrl: 'https://github.com/amnezia-vpn/amneziawg-android/releases',
@@ -265,11 +313,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
     case 'macos':
       return [
         {
+          ...AVARI_GATE_APP,
+          isPrimary: true,
+        },
+        {
           id: 'amneziawg-mac',
           name: 'AmneziaWG for macOS',
-          badge: 'Рекомендуется',
+          badge: 'Классика',
           badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-          isPrimary: true,
+          isPrimary: false,
           description: 'Нативный клиент AmneziaWG для macOS. Импорт файла .conf за пару кликов.',
           websiteUrl: 'https://github.com/amnezia-vpn/amneziawg-apple/releases',
           supportsDeepLink: false,
@@ -280,11 +332,15 @@ export function getRecommendedApps(protocol: ProtocolType, os: DetectedOS): AppR
     default:
       return [
         {
+          ...AVARI_GATE_APP,
+          isPrimary: true,
+        },
+        {
           id: 'amneziawg-win',
           name: 'AmneziaWG for Windows',
-          badge: 'Рекомендуется',
+          badge: 'Классика',
           badgeColor: 'bg-emerald-950/80 text-emerald-300 border-emerald-500/40',
-          isPrimary: true,
+          isPrimary: false,
           description: 'Официальный Windows-клиент AmneziaWG с интеграцией в панель задач и TUN-драйвером.',
           websiteUrl: 'https://github.com/amnezia-vpn/amneziawg-windows/releases',
           supportsDeepLink: false,
@@ -297,20 +353,20 @@ export function getConnectionInstructions(protocol: ProtocolType, os: DetectedOS
   if (protocol === 'hysteria2' || protocol === 'vless') {
     if (os === 'ios') {
       return [
-        'Установите бесплатный Happ Proxy (или Shadowrocket) из App Store.',
+        'Установите клиент Avari Gate (или Happ Proxy / Shadowrocket).',
         'Нажмите «Подключить в 1 клик» — профиль откроется в приложении.',
         'В приложении переведите переключатель в положение ВКЛ.',
       ];
     }
     if (os === 'android') {
       return [
-        'Установите Happ Proxy или v2rayNG из Google Play / GitHub.',
+        'Установите Avari Gate (или Happ Proxy / v2rayNG).',
         'Нажмите «Подключить в 1 клик» (или скопируйте ссылку).',
         'Подтвердите добавление профиля и запустите VPN.',
       ];
     }
     return [
-      'Установите Happ Desktop, v2rayN или NekoBox.',
+      'Установите Avari Gate (или Happ Desktop / v2rayN / NekoBox).',
       'Нажмите «Подключить в 1 клик» или скопируйте ссылку в буфер обмена.',
       'Импортируйте профиль и включите системный прокси / TUN режим.',
     ];
@@ -318,7 +374,7 @@ export function getConnectionInstructions(protocol: ProtocolType, os: DetectedOS
 
   if (protocol === 'mieru') {
     return [
-      'Установите NekoBox или Sing-box.',
+      'Установите официальный клиент Avari Gate (или NekoBox / Sing-box).',
       'Скопируйте ссылку подключения или отсканируйте QR-код.',
       'Активируйте профиль в приложении.',
     ];
@@ -327,20 +383,20 @@ export function getConnectionInstructions(protocol: ProtocolType, os: DetectedOS
   // AWG
   if (os === 'ios') {
     return [
-      'Установите приложение AmneziaWG из App Store.',
+      'Установите клиент Avari Gate или AmneziaWG из App Store.',
       'Нажмите «Импортировать в AmneziaWG» (через меню «Поделиться») или скачайте файл .conf.',
-      'В приложении AmneziaWG активируйте туннель.',
+      'В приложении активируйте туннель.',
     ];
   }
   if (os === 'android') {
     return [
-      'Установите приложение AmneziaWG из Google Play.',
+      'Установите клиент Avari Gate или AmneziaWG из Google Play.',
       'Нажмите «Скачать файл .conf» или передайте через «Поделиться».',
-      'В AmneziaWG нажмите «+» → «Импорт из файла» и включите соединение.',
+      'В приложении нажмите «+» → «Импорт из файла» и включите соединение.',
     ];
   }
   return [
-    'Установите клиент AmneziaWG для вашего компьютера.',
+    'Установите клиент Avari Gate или AmneziaWG для вашего компьютера.',
     'Скачайте файл .conf и импортируйте его в клиент.',
     'Нажмите кнопку «Подключить».',
   ];
