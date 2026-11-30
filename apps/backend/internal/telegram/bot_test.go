@@ -153,7 +153,7 @@ func TestTelegramBotSendMessageAndAlerts(t *testing.T) {
 	}
 
 	recoveredMsg := fmt.Sprintf("%v", sentMessages[4]["text"])
-	if !strings.Contains(recoveredMsg, "[РЕЗЕРВ]") || !strings.Contains(recoveredMsg, "Сессия шлюза восстановилась") || !strings.Contains(recoveredMsg, "awg3") {
+	if !strings.Contains(recoveredMsg, "[РЕЗЕРВ]") || !strings.Contains(recoveredMsg, "Сессия шлюза выхода восстановилась") || !strings.Contains(recoveredMsg, "awg3") {
 		t.Fatalf("unexpected recovered alert text: %s", recoveredMsg)
 	}
 
