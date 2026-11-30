@@ -1552,7 +1552,7 @@ func (b *Bot) NotifyCascadeEgressFrozen(node models.Node, target models.EgressTa
 	}
 
 	msg := fmt.Sprintf(
-		"❄️ <b>[Avari] Зависла сессия шлюза [%s]</b>\n"+
+		"❄️ <b>[Avari] Зависла сессия шлюза выхода [%s]</b>\n"+
 			"Каскад: <b>%s</b> (#%d) → <b>%s</b> (<code>%s</code>) · Нет хэндшейка (%s)",
 		tag,
 		node.Name,
@@ -1591,7 +1591,7 @@ func (b *Bot) NotifyCascadeEgressRecovered(node models.Node, target models.Egres
 	}
 
 	msg := fmt.Sprintf(
-		"✅ <b>[Avari] Сессия шлюза восстановилась [%s]</b>\n"+
+		"✅ <b>[Avari] Сессия шлюза выхода восстановилась [%s]</b>\n"+
 			"Каскад: <b>%s</b> (#%d) → <b>%s</b> (<code>%s</code>) · Связь восстановлена",
 		tag,
 		node.Name,
