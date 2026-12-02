@@ -225,10 +225,10 @@ type Orchestrator struct {
 }
 
 const (
-	serverGateReleaseTag  = "v1.0.0"
+	serverGateReleaseTag  = "v1.1.0"
 	serverGateReleaseRepo = "OstKost/avari-server-gate"
 	serverGateAsset       = "avari-server-gate-linux-amd64.tar.gz"
-	serverGateSHA256      = "e37dce552a171b7f62e9f9a809931fee7f9bcfe771869021e8bd81ace02e230e"
+	serverGateSHA256      = "5fac69e2e393eef9357b43be98634fda75d4936d2913ae6096c866d7a7c8e660"
 	avariKeysReleaseTag   = "v1.17.1"
 	avariKeysReleaseRepo  = "OstKost/avari-keys"
 	avariSlaveAsset       = "avari-slave-amd64"

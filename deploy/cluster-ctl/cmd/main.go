@@ -44,7 +44,7 @@ func main() {
 		flagHysteriaCert  = flag.String("hysteria-cert-path", "", "Existing Hysteria TLS certificate path on node")
 		flagHysteriaKey   = flag.String("hysteria-key-path", "", "Existing Hysteria TLS private key path on node")
 		flagHysteriaSHA   = flag.String("hysteria-sha256", "", "Expected SHA-256 of preinstalled Hysteria binary at /usr/local/bin/hysteria")
-		flagGateArchive   = flag.String("server-gate-archive", "", "Gate Linux amd64 archive (default pinned v1.0.0; local builds require AVARI_SERVER_GATE_SHA256)")
+		flagGateArchive   = flag.String("server-gate-archive", "", "Gate Linux amd64 archive (default pinned v1.1.0; local builds require AVARI_SERVER_GATE_SHA256)")
 		flagVersion       = flag.Bool("version", false, "Print version and exit")
 	)
 

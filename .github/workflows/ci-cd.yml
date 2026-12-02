@@ -46,6 +46,8 @@ jobs:
     steps:
       - name: 📥 Check out repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Check private deployment inventory
         env:
@@ -74,8 +76,10 @@ jobs:
         working-directory: apps/backend
         run: |
           mkdir -p ../../dist/linux-amd64
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o ../../dist/linux-amd64/avari-master ./cmd/master
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o ../../dist/linux-amd64/avari-slave ./cmd/slave
+          version_package=github.com/OstKost/avari-keys-mvp/apps/backend/internal/version
+          version="$(git describe --exact-match --match 'v[0-9]*' HEAD 2>/dev/null || echo dev)"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X ${version_package}.Version=${version}" -o ../../dist/linux-amd64/avari-master ./cmd/master
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X ${version_package}.Version=${version}" -o ../../dist/linux-amd64/avari-slave ./cmd/slave
           chmod +x ../../dist/linux-amd64/avari-master ../../dist/linux-amd64/avari-slave
 
       - name: ⚡ Set up Node.js
