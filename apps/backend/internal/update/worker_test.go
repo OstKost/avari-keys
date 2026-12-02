@@ -80,13 +80,16 @@ func TestAutoInstallOnlyValidAssetAndPreservesBinaryOnError(t *testing.T) {
 	asset := []byte("invalid")
 	manifest := []byte("bad  avari-slave-amd64\n")
 	w.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
-		if strings.Contains(r.URL.Path, "/repos/") {
-			return response([]byte(`{"tag_name":"v1.1.0","assets":[{"name":"avari-slave-amd64","browser_download_url":"https://github.com/OstKost/avari-keys-mvp/releases/download/v1.1.0/avari-slave-amd64"}]}`)), nil
-		}
-		if strings.HasSuffix(r.URL.Path, "SHA256SUMS") {
+		switch r.URL.String() {
+		case "https://api.github.com/repos/OstKost/avari-keys/releases/latest":
+			return response([]byte(`{"tag_name":"v1.1.0","assets":[{"name":"avari-slave-amd64","browser_download_url":"https://github.com/OstKost/avari-keys/releases/download/v1.1.0/avari-slave-amd64"}]}`)), nil
+		case "https://github.com/OstKost/avari-keys/releases/download/v1.1.0/SHA256SUMS":
 			return response(manifest), nil
+		case "https://github.com/OstKost/avari-keys/releases/download/v1.1.0/avari-slave-amd64":
+			return response(asset), nil
+		default:
+			return nil, fmt.Errorf("unexpected update URL: %s", r.URL)
 		}
-		return response(asset), nil
 	})}
 	if err := w.Check(context.Background()); err == nil {
 		t.Fatal("invalid asset accepted")
@@ -183,7 +186,7 @@ func TestAutoInstallAbortsWhenReadinessRemovedDuringDownload(t *testing.T) {
 	w.client = &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		switch {
 		case strings.Contains(r.URL.Path, "/repos/"):
-			return response([]byte(`{"tag_name":"v1.1.0","assets":[{"name":"avari-slave-amd64","browser_download_url":"https://github.com/OstKost/avari-keys-mvp/releases/download/v1.1.0/avari-slave-amd64"}]}`)), nil
+			return response([]byte(`{"tag_name":"v1.1.0","assets":[{"name":"avari-slave-amd64","browser_download_url":"https://github.com/OstKost/avari-keys/releases/download/v1.1.0/avari-slave-amd64"}]}`)), nil
 		case strings.HasSuffix(r.URL.Path, "SHA256SUMS"):
 			return response(manifest), nil
 		default:
