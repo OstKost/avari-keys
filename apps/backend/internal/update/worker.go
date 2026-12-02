@@ -24,7 +24,7 @@ import (
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 )
 
-const releaseURL = "https://api.github.com/repos/OstKost/avari-keys-mvp/releases/latest"
+const releaseURL = "https://api.github.com/repos/OstKost/avari-keys/releases/latest"
 const maxBinarySize = 100 << 20
 
 type release struct {
@@ -230,7 +230,7 @@ func (w *Worker) Check(ctx context.Context) error {
 		return fmt.Errorf("automatic update recovery watchdog is not ready: %w", err)
 	}
 	manifestName := "SHA256SUMS"
-	manifestURL := "https://github.com/OstKost/avari-keys-mvp/releases/download/" + rel.TagName + "/" + manifestName
+	manifestURL := "https://github.com/OstKost/avari-keys/releases/download/" + rel.TagName + "/" + manifestName
 	manifestReq, err := http.NewRequestWithContext(ctx, http.MethodGet, manifestURL, nil)
 	if err != nil {
 		return err
@@ -256,7 +256,7 @@ func (w *Worker) Check(ctx context.Context) error {
 		}
 	}
 	u, err := url.Parse(asset)
-	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/OstKost/avari-keys-mvp/releases/download/"+rel.TagName+"/"+name {
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "/OstKost/avari-keys/releases/download/"+rel.TagName+"/"+name {
 		return errors.New("invalid release asset")
 	}
 	req, err = http.NewRequestWithContext(ctx, http.MethodGet, asset, nil)
