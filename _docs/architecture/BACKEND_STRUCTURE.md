@@ -70,7 +70,7 @@ avari-slave recover       # Восстановление незавершенн�
 
 Кроме AmneziaWG, в системе реализованы контроллеры альтернативных протоколов:
 - **Hysteria 2** (`internal/hysteria/`): UDP/QUIC туннелирование, генерация паролей клиентов, HTTP auth hook.
-- **Mieru** (`internal/mieru/`): Скрытный TCP-прокси на базе `mita` и `mieru-admin` API (`:9081/v1`), выдача `mierus://` JSON-конфигов.
+- **Mieru** (`internal/mieru/`): Скрытный TCP-прокси на базе `mita`, управление учётными записями через Avari Server Gate API (`127.0.0.1:9081/v1`, Bearer token `/etc/avari-server-gate/token`), выдача `mierus://` JSON-конфигов.
 - **VLESS Reality** (`internal/vless/`): Xray/Sing-box Reality конфигурации для прямых нод.
 
 ---

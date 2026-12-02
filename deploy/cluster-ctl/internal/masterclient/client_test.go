@@ -8,54 +8,32 @@ import (
 	"testing"
 )
 
-func TestMasterClientRegisterNode(t *testing.T) {
-	var receivedPayload RegisterNodePayload
-
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/health" {
-			w.WriteHeader(http.StatusOK)
+func TestRegisterNodeUsesAtomicEndpoint(t *testing.T) {
+	var received RegisterNodePayload
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut || r.URL.Path != "/api/v1/admin/nodes/bootstrap" || r.Header.Get("Authorization") != "Bearer secret" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(404)
 			return
 		}
-		if r.URL.Path == "/api/v1/admin/nodes" && r.Method == http.MethodPost {
-			if r.Header.Get("Authorization") != "Bearer secret-token" {
-				w.WriteHeader(http.StatusUnauthorized)
-				return
-			}
-			if err := json.NewDecoder(r.Body).Decode(&receivedPayload); err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				return
-			}
-			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"id":     "node-123",
-				"status": "active",
-			})
-			return
+		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
+			t.Error(err)
 		}
-		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"id":42}`))
 	}))
-	defer server.Close()
-
-	client := NewClient(server.URL, "secret-token")
-	if err := client.CheckHealth(context.Background()); err != nil {
-		t.Fatalf("health check failed: %v", err)
+	defer srv.Close()
+	p := RegisterNodePayload{Name: "node", APIURL: "https://node.example.test", APIKey: "key"}
+	if id, err := NewClient(srv.URL, "secret").RegisterNode(context.Background(), p); err != nil || id != 42 {
+		t.Fatal(err)
 	}
-
-	payload := RegisterNodePayload{
-		Name:         "s1-frankfurt",
-		Type:         "slave",
-		CountryCode:  "DEU",
-		PortProfile:  "stealth_quic",
-		AWGPort:      51820,
-		HysteriaPort: 443,
-		HasHysteria:  true,
+	if received != p {
+		t.Fatal("payload mismatch")
 	}
-
-	if err := client.RegisterNode(context.Background(), payload); err != nil {
-		t.Fatalf("register node failed: %v", err)
-	}
-
-	if receivedPayload.Name != "s1-frankfurt" || !receivedPayload.HasHysteria {
-		t.Fatalf("unexpected payload received by server: %+v", receivedPayload)
+}
+func TestRegisterNodeRejectsUnsupportedMaster(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	defer srv.Close()
+	if _, err := NewClient(srv.URL, "").RegisterNode(context.Background(), RegisterNodePayload{Name: "node", APIURL: "https://node.example.test"}); err == nil {
+		t.Fatal("unsupported Master must fail closed")
 	}
 }

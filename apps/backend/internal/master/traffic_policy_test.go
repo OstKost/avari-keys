@@ -173,3 +173,85 @@ func TestTrafficPolicyRequiresAdmin(t *testing.T) {
 		t.Fatalf("expected 401, got %d", rec.Code)
 	}
 }
+
+func TestResetTorrentBlocklist(t *testing.T) {
+	srv, _, store, cleanup := setupTestEnvironment(t)
+	defer cleanup()
+	h := srv.Handler()
+	token := loginAdmin(t, h)
+	ctx := context.Background()
+	initial, err := store.ListTorrentBlocklist(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.DeleteTorrentBlocklistDomain(ctx, initial[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.AddTorrentBlocklistDomain(ctx, "custom.example", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	var got []models.TorrentBlocklistEntry
+	if code := doAdmin(t, h, token, "POST", "/api/v1/admin/torrent-blocklist/reset", nil, &got); code != 200 {
+		t.Fatalf("reset: %d", code)
+	}
+	if len(got) != len(initial) {
+		t.Fatalf("got %d entries, want %d", len(got), len(initial))
+	}
+	for _, e := range got {
+		if e.Domain == "custom.example" {
+			t.Fatal("custom domain survived reset")
+		}
+	}
+	if code := doAdmin(t, h, "", "POST", "/api/v1/admin/torrent-blocklist/reset", nil, nil); code != 401 {
+		t.Fatalf("unauthenticated reset: %d", code)
+	}
+}
+
+func TestUpdateModeMasterContract(t *testing.T) {
+	srv, _, store, cleanup := setupTestEnvironment(t)
+	defer cleanup()
+	h := srv.Handler()
+	token := loginAdmin(t, h)
+	var got models.UpdateModeResponse
+	if code := doAdmin(t, h, token, "GET", "/api/v1/admin/update-mode", nil, &got); code != 200 || got.Mode != models.UpdateOff {
+		t.Fatalf("default: %d %+v", code, got)
+	}
+	if code := doAdmin(t, h, token, "PUT", "/api/v1/admin/update-mode", models.UpdateModeRequest{Mode: "invalid"}, nil); code != 400 {
+		t.Fatalf("invalid: %d", code)
+	}
+	if code := doAdmin(t, h, token, "PUT", "/api/v1/admin/update-mode", models.UpdateModeRequest{Mode: models.UpdateNotify}, &got); code != 200 || got.FailedNodes != 1 {
+		t.Fatalf("old slave: %d %+v", code, got)
+	}
+	mode, err := store.GetUpdateMode(context.Background())
+	if err != nil || mode != models.UpdateNotify {
+		t.Fatalf("stored %q %v", mode, err)
+	}
+	if code := doAdmin(t, h, "", "GET", "/api/v1/admin/update-mode", nil, nil); code != 401 {
+		t.Fatalf("unauthenticated: %d", code)
+	}
+}
+
+func TestBlocklistChangeReportsNodeFailure(t *testing.T) {
+	srv, _, store, cleanup := setupTestEnvironment(t)
+	defer cleanup()
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "offline", http.StatusServiceUnavailable) }))
+	defer bad.Close()
+	if _, err := store.CreateNode(context.Background(), "unavailable", "direct", "DE", "", bad.URL, "key", false, false, false); err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+	token := loginAdmin(t, h)
+	if code := doAdmin(t, h, token, "POST", "/api/v1/admin/torrent-blocklist", models.TorrentBlocklistRequest{Domain: "persisted.example"}, nil); code != http.StatusBadGateway {
+		t.Fatalf("want 502, got %d", code)
+	}
+	entries, err := store.ListTorrentBlocklist(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if entry.Domain == "persisted.example" {
+			return
+		}
+	}
+	t.Fatal("successful local mutation lost")
+}

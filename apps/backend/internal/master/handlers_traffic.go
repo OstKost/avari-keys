@@ -2,9 +2,14 @@ package master
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/auth"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/client"
@@ -33,6 +38,8 @@ func (s *Server) handleAdminGetTrafficPolicy(w http.ResponseWriter, r *http.Requ
 
 // handleAdminUpdateTrafficPolicy persists a new mode and fans it out to all active nodes.
 func (s *Server) handleAdminUpdateTrafficPolicy(w http.ResponseWriter, r *http.Request) {
+	s.trafficMu.Lock()
+	defer s.trafficMu.Unlock()
 	claims, _ := auth.GetUserFromContext(r.Context())
 
 	var req models.TrafficPolicyRequest
@@ -79,6 +86,8 @@ func (s *Server) handleAdminListTorrentBlocklist(w http.ResponseWriter, r *http.
 
 // handleAdminAddTorrentBlocklist adds a domain and re-fans the list out to nodes.
 func (s *Server) handleAdminAddTorrentBlocklist(w http.ResponseWriter, r *http.Request) {
+	s.trafficMu.Lock()
+	defer s.trafficMu.Unlock()
 	claims, _ := auth.GetUserFromContext(r.Context())
 
 	var req models.TorrentBlocklistRequest
@@ -96,11 +105,12 @@ func (s *Server) handleAdminAddTorrentBlocklist(w http.ResponseWriter, r *http.R
 		return
 	}
 
-	// Re-push the updated list (only relevant while the filter is soft).
-	s.refreshBlocklistOnNodes(r)
-
 	if claims != nil {
 		s.logActivity(r, &claims.UserID, claims.Username, models.CategoryAdmin, "admin_torrent_blocklist_add", fmt.Sprintf("Добавлен домен «%s» в блок-лист торрентов", entry.Domain))
+	}
+	if err := s.refreshBlocklistOnNodes(r.Context()); err != nil {
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Изменение сохранено, но синхронизация не завершена: " + err.Error()})
+		return
 	}
 
 	s.writeJSON(w, http.StatusCreated, entry)
@@ -108,6 +118,8 @@ func (s *Server) handleAdminAddTorrentBlocklist(w http.ResponseWriter, r *http.R
 
 // handleAdminDeleteTorrentBlocklist removes a domain and re-fans the list out to nodes.
 func (s *Server) handleAdminDeleteTorrentBlocklist(w http.ResponseWriter, r *http.Request) {
+	s.trafficMu.Lock()
+	defer s.trafficMu.Unlock()
 	claims, _ := auth.GetUserFromContext(r.Context())
 
 	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -117,14 +129,20 @@ func (s *Server) handleAdminDeleteTorrentBlocklist(w http.ResponseWriter, r *htt
 	}
 
 	if err := s.storage.DeleteTorrentBlocklistDomain(r.Context(), id); err != nil {
-		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Blocklist entry not found"})
+		status := http.StatusInternalServerError
+		if errors.Is(err, sql.ErrNoRows) {
+			status = http.StatusNotFound
+		}
+		s.writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 
-	s.refreshBlocklistOnNodes(r)
-
 	if claims != nil {
 		s.logActivity(r, &claims.UserID, claims.Username, models.CategoryAdmin, "admin_torrent_blocklist_delete", fmt.Sprintf("Удалён домен из блок-листа торрентов (ID #%d)", id))
+	}
+	if err := s.refreshBlocklistOnNodes(r.Context()); err != nil {
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Изменение сохранено, но синхронизация не завершена: " + err.Error()})
+		return
 	}
 
 	s.writeJSON(w, http.StatusOK, models.GenericSuccessResponse{Success: true, Message: "Blocklist entry removed"})
@@ -132,11 +150,14 @@ func (s *Server) handleAdminDeleteTorrentBlocklist(w http.ResponseWriter, r *htt
 
 // fanoutTrafficPolicy applies the policy and current blocklist to every active node.
 func (s *Server) fanoutTrafficPolicy(ctx context.Context, mode models.TrafficPolicy) (applied, failed int, errs []string) {
-	domains := s.blocklistDomains(ctx)
+	domains, err := s.blocklistDomains(ctx)
+	if err != nil {
+		return 0, 1, []string{err.Error()}
+	}
 
 	nodes, err := s.storage.ListNodes(ctx)
 	if err != nil {
-		return 0, 0, []string{err.Error()}
+		return 0, 1, []string{err.Error()}
 	}
 
 	for _, n := range nodes {
@@ -159,31 +180,98 @@ func (s *Server) fanoutTrafficPolicy(ctx context.Context, mode models.TrafficPol
 	return applied, failed, errs
 }
 
-// refreshBlocklistOnNodes re-pushes the blocklist to active nodes (best effort).
-func (s *Server) refreshBlocklistOnNodes(r *http.Request) {
-	domains := s.blocklistDomains(r.Context())
-	nodes, err := s.storage.ListNodes(r.Context())
+// refreshBlocklistOnNodes re-pushes the blocklist and reports all failures.
+func (s *Server) refreshBlocklistOnNodes(ctx context.Context) error {
+	domains, err := s.blocklistDomains(ctx)
 	if err != nil {
-		return
+		return err
 	}
+	nodes, err := s.storage.ListNodes(ctx)
+	if err != nil {
+		return err
+	}
+	var failures []string
 	for _, n := range nodes {
-		if !n.IsActive {
-			continue
+		if n.IsActive {
+			if err := client.NewSlaveClient(n.APIURL, n.APIKey).ApplyFirewallBlocklist(ctx, domains); err != nil {
+				failures = append(failures, fmt.Sprintf("%s: %v", n.Name, err))
+			}
 		}
-		slaveCli := client.NewSlaveClient(n.APIURL, n.APIKey)
-		_ = slaveCli.ApplyFirewallBlocklist(r.Context(), domains)
 	}
+	if len(failures) > 0 {
+		return errors.New(strings.Join(failures, "; "))
+	}
+	return nil
 }
 
-// blocklistDomains returns the current blocklist as a plain domain slice.
-func (s *Server) blocklistDomains(ctx context.Context) []string {
+func (s *Server) blocklistDomains(ctx context.Context) ([]string, error) {
 	entries, err := s.storage.ListTorrentBlocklist(ctx)
 	if err != nil {
-		return []string{}
+		return nil, err
 	}
 	domains := make([]string, 0, len(entries))
 	for _, e := range entries {
 		domains = append(domains, e.Domain)
 	}
-	return domains
+	return domains, nil
+}
+
+func (s *Server) handleAdminResetTorrentBlocklist(w http.ResponseWriter, r *http.Request) {
+	s.trafficMu.Lock()
+	defer s.trafficMu.Unlock()
+	if err := s.storage.ResetTorrentBlocklist(r.Context()); err != nil {
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	claims, _ := auth.GetUserFromContext(r.Context())
+	if claims != nil {
+		s.logActivity(r, &claims.UserID, claims.Username, models.CategoryAdmin, "admin_torrent_blocklist_reset", "Восстановлен стандартный блок-лист торрентов")
+	}
+	if err := s.refreshBlocklistOnNodes(r.Context()); err != nil {
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Список восстановлен, но синхронизация не завершена: " + err.Error()})
+		return
+	}
+	entries, err := s.storage.ListTorrentBlocklist(r.Context())
+	if err != nil {
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	s.writeJSON(w, http.StatusOK, entries)
+}
+
+// Sync serializes with admin writes so an old policy cannot overwrite a new one.
+func (s *Server) syncTrafficPolicy(ctx context.Context) {
+	s.trafficMu.Lock()
+	defer s.trafficMu.Unlock()
+	mode, err := s.storage.GetTrafficPolicy(ctx)
+	if err != nil {
+		slog.Warn("traffic policy sync failed", "error", err)
+		return
+	}
+	_, _, failures := s.fanoutTrafficPolicy(ctx, mode)
+	if len(failures) > 0 {
+		slog.Warn("traffic policy sync failed", "errors", failures)
+	}
+}
+
+func (s *Server) startTrafficSync(ctx context.Context) {
+	s.startTrafficSyncInterval(ctx, 15*time.Minute)
+}
+func (s *Server) startTrafficSyncInterval(ctx context.Context, interval time.Duration) {
+	ctx, s.trafficCancel = context.WithCancel(ctx)
+	s.trafficDone = make(chan struct{})
+	go func() {
+		defer close(s.trafficDone)
+		s.syncTrafficPolicy(ctx)
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				s.syncTrafficPolicy(ctx)
+			}
+		}
+	}()
 }

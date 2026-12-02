@@ -7,11 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
-	"log"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -27,7 +24,7 @@ type MieruUser struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// Store manages persistence of Mieru users and integration with mita / mieru-admin.
+// Store manages local client profiles and integration with Avari Server Gate.
 type Store struct {
 	mu             sync.RWMutex
 	filePath       string
@@ -67,7 +64,7 @@ func NewStore(cfg Config) (*Store, error) {
 		cfg.AdminURL = "http://127.0.0.1:9081/v1"
 	}
 	if cfg.AdminTokenPath == "" {
-		cfg.AdminTokenPath = "/etc/mieru-admin/token"
+		cfg.AdminTokenPath = "/etc/avari-server-gate/token"
 	}
 	if cfg.MitaConfigPath == "" {
 		cfg.MitaConfigPath = "/etc/mita/server_config.json"
@@ -121,9 +118,9 @@ func (s *Store) getAdminToken() string {
 	return strings.TrimSpace(string(data))
 }
 
-// CheckServiceRunning checks if Mieru daemon / mieru-admin is active.
+// CheckServiceRunning checks whether mita is currently forwarding proxy traffic.
 func (s *Store) CheckServiceRunning() bool {
-	// 1. Try querying mieru-admin GET /status
+	// An authoritative admin response distinguishes a live proxy from an idle daemon.
 	token := s.getAdminToken()
 	req, err := http.NewRequest(http.MethodGet, s.adminURL+"/status", nil)
 	if err == nil {
@@ -140,33 +137,12 @@ func (s *Store) CheckServiceRunning() bool {
 					} `json:"mita"`
 				}
 				if json.NewDecoder(resp.Body).Decode(&status) == nil {
-					if status.Mita.ProxyRunning {
-						return true
-					}
+					return status.Mita.ProxyRunning
 				}
-				return true
 			}
 		}
 	}
-
-	// 2. Fallback: check if mita service is active via systemctl
-	out, err := exec.Command("systemctl", "is-active", "mita").Output()
-	if err == nil && strings.TrimSpace(string(out)) == "active" {
-		return true
-	}
-
-	// 3. Fallback: check cgroup if mita.service is running
-	if data, err := os.ReadFile("/sys/fs/cgroup/systemd/system.slice/mita.service/cgroup.procs"); err == nil && len(data) > 0 {
-		return true
-	}
-
-	// 4. Fallback: if server_config.json exists on Linux
-	if _, err := os.Stat(s.mitaConfigPath); err == nil {
-		return true
-	}
-
-	// Default fallback in testing/mock environments
-	return true
+	return false
 }
 
 func (s *Store) load() error {
@@ -206,7 +182,7 @@ func (s *Store) save() error {
 	return os.WriteFile(s.filePath, data, 0600)
 }
 
-// AddUser generates or sets credentials for a user, registers in mieru-admin / mita,
+// AddUser generates credentials for a user, registers them in Avari Server Gate,
 // and returns models.ClientResponse.
 func (s *Store) AddUser(ctx context.Context, name string) (*models.ClientResponse, error) {
 	s.mu.Lock()
@@ -227,21 +203,22 @@ func (s *Store) AddUser(ctx context.Context, name string) (*models.ClientRespons
 			CreatedAt: time.Now().UTC(),
 		}
 
-		// Register in mieru-admin or mita
 		if err := s.syncAddUser(ctx, u.Name, u.Password); err != nil {
-			log.Printf("[MIERU] Warning: failed to sync user to mita daemon: %v", err)
+			return nil, fmt.Errorf("sync Mieru user to mita: %w", err)
 		}
 
 		s.users[name] = u
-		_ = s.save()
+		if err := s.save(); err != nil {
+			delete(s.users, name)
+			return nil, fmt.Errorf("save Mieru user: %w", err)
+		}
 	}
 
 	return s.buildResponse(u), nil
 }
 
-// syncAddUser calls mieru-admin POST /v1/users or updates mita configuration directly.
+// syncAddUser calls Avari Server Gate POST /v1/users.
 func (s *Store) syncAddUser(ctx context.Context, name, password string) error {
-	// Try mieru-admin API first
 	token := s.getAdminToken()
 	reqBody, _ := json.Marshal(map[string]string{
 		"name":     name,
@@ -249,30 +226,21 @@ func (s *Store) syncAddUser(ctx context.Context, name, password string) error {
 	})
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.adminURL+"/users", bytes.NewReader(reqBody))
-	if err == nil {
-		req.Header.Set("Content-Type", "application/json")
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		resp, err := s.httpClient.Do(req)
-		if err == nil {
-			defer resp.Body.Close()
-			if resp.StatusCode == http.StatusCreated || resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusConflict {
-				return nil
-			}
-			bodyBytes, _ := io.ReadAll(resp.Body)
-			log.Printf("[MIERU] mieru-admin API returned status %d: %s", resp.StatusCode, string(bodyBytes))
-		}
+	if err != nil {
+		return fmt.Errorf("build avari-server-gate request: %w", err)
 	}
-
-	// Fallback to CLI command if mieru-admin is installed
-	if _, err := exec.LookPath("mieru-admin"); err == nil {
-		cmd := exec.CommandContext(ctx, "mieru-admin", "user", "add", name, "-p", password, "--no-save", "--no-qr")
-		if err := cmd.Run(); err == nil {
-			return nil
-		}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
-
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("avari-server-gate add-user request failed: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("avari-server-gate add-user returned status %d", resp.StatusCode)
+	}
 	return nil
 }
 
@@ -298,21 +266,30 @@ func (s *Store) RemoveUser(ctx context.Context, name string) error {
 		return nil
 	}
 
-	// Delete via mieru-admin API
+	// Keep local state until Avari Server Gate confirms deletion (404 means already absent).
 	token := s.getAdminToken()
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, fmt.Sprintf("%s/users/%s", s.adminURL, name), nil)
-	if err == nil {
-		if token != "" {
-			req.Header.Set("Authorization", "Bearer "+token)
-		}
-		resp, err := s.httpClient.Do(req)
-		if err == nil {
-			_ = resp.Body.Close()
-		}
+	if err != nil {
+		return fmt.Errorf("build avari-server-gate delete request: %w", err)
 	}
-
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return fmt.Errorf("avari-server-gate delete request failed: %w", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNoContent && resp.StatusCode != http.StatusNotFound {
+		return fmt.Errorf("avari-server-gate delete returned status %d", resp.StatusCode)
+	}
+	old := s.users[name]
 	delete(s.users, name)
-	return s.save()
+	if err := s.save(); err != nil {
+		s.users[name] = old
+		return fmt.Errorf("save Mieru user removal: %w", err)
+	}
+	return nil
 }
 
 // ListUsers returns all registered Mieru users.

@@ -60,9 +60,9 @@ type Node struct {
 	HasHysteria         bool       `json:"has_hysteria"`
 	HasMieru            bool       `json:"has_mieru"`
 	HasVless            bool       `json:"has_vless"`
-	PortProfile         string     `json:"port_profile"` // "stealth_quic", "classic_awg", "custom"
-	AWGPort             int        `json:"awg_port"`     // default 51820 (stealth_quic) or 443 (classic_awg)
-	HysteriaPort        int        `json:"hysteria_port"`// default 443 (stealth_quic) or 8443 (classic_awg)
+	PortProfile         string     `json:"port_profile"`  // "stealth_quic", "classic_awg", "custom"
+	AWGPort             int        `json:"awg_port"`      // default 51820 (stealth_quic) or 443 (classic_awg)
+	HysteriaPort        int        `json:"hysteria_port"` // default 443 (stealth_quic) or 8443 (classic_awg)
 	AutoFailoverEnabled bool       `json:"auto_failover_enabled"`
 	FailoverPriority    []string   `json:"failover_priority"`
 	IsActive            bool       `json:"is_active"`
@@ -99,8 +99,16 @@ type NodeWithStatus struct {
 	Online        bool           `json:"online"`
 	LatencyMs     int64          `json:"latency_ms"`
 	ServerStatus  StatusDetail   `json:"server_status"`
+	APIStatus     SlaveAPIStatus `json:"api_status"`
 	NetworkStatus StatusDetail   `json:"network_status"`
 	NetworkProbes []NetworkProbe `json:"network_probes"`
+}
+
+// SlaveAPIStatus is independent of VPN service and public network health.
+type SlaveAPIStatus struct {
+	State     string    `json:"state"` // available, backup, unavailable, unknown, blocked
+	Category  string    `json:"category,omitempty"`
+	CheckedAt time.Time `json:"checked_at,omitempty"`
 }
 
 // FailoverRuntimeStatus represents live auto-failover tracking state.

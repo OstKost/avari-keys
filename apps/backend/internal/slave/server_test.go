@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -334,6 +335,16 @@ func TestHysteriaClientAndAuth(t *testing.T) {
 
 func TestMieruClient(t *testing.T) {
 	t.Setenv("MIERU_SERVER", "s2.example.test")
+	t.Setenv("MIERU_USERS_PATH", filepath.Join(t.TempDir(), "mieru_users.json"))
+	admin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method == http.MethodPost && r.URL.Path == "/v1/users") || (r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/users/")) {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer admin.Close()
+	t.Setenv("MIERU_ADMIN_URL", admin.URL+"/v1")
 	srv, apiKey := setupTestSlave()
 
 	// 1. Create Mieru client

@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/egress"
@@ -14,9 +16,18 @@ import (
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/logger"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/runner"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/slave"
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/update"
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/version"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "update-recover" {
+		if err := update.RunRecoveryHelper(context.Background()); err != nil {
+			slog.Error("update recovery failed", "error", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		args := os.Args[1:]
 		if args[0] == "egress" && len(args) > 1 {
@@ -75,6 +86,9 @@ func main() {
 			fmt.Println("  avari-slave switch IFACE  Switch active cascade egress interface")
 			fmt.Println("  avari-slave recover       Recover pending egress switch transaction")
 			os.Exit(0)
+		default:
+			fmt.Fprintf(os.Stderr, "unknown command: %s\n", args[0])
+			os.Exit(2)
 		}
 	}
 
@@ -120,18 +134,63 @@ func main() {
 	// Periodic re-resolve of blocklist domains.
 	go firewallManager.StartResolver(context.Background(), 15*time.Minute)
 
+	var notify func(context.Context, string, string) error
+	if masterURL := os.Getenv("UPDATE_MASTER_URL"); masterURL != "" {
+		nodeID, _ := strconv.ParseInt(os.Getenv("UPDATE_NODE_ID"), 10, 64)
+		var err error
+		notify, err = update.MasterNotifier(masterURL, apiKey, nodeID)
+		if err != nil {
+			slog.Warn("update notification configuration is invalid")
+		}
+	}
+	stateFile := os.Getenv("UPDATE_STATE_PATH")
+	if stateFile == "" {
+		stateFile = "/etc/avari-keys/update-mode.json"
+	}
+	binaryPath := os.Getenv("UPDATE_BINARY_PATH")
+	if binaryPath == "" {
+		binaryPath = "/usr/local/bin/avari-slave"
+	}
+	updater, err := update.NewWorker(update.Config{StatePath: stateFile, BinaryPath: binaryPath, CurrentVersion: version.Version, RecoveryReadyPath: "/etc/avari-keys/update-recovery.ready", Notify: notify})
+	if err != nil {
+		slog.Error("update worker unavailable", "error", err)
+	} else {
+		go updater.Run(context.Background())
+	}
 	cfg := slave.Config{
 		APIKey:   apiKey,
 		Port:     port,
 		Firewall: firewallManager,
+		Updater:  updater,
 	}
 
 	srv := slave.NewServer(cfg, awgRunner)
 
-	addr := fmt.Sprintf(":%s", port)
-	slog.Info("Slave server listening", "port", port, "url", fmt.Sprintf("http://0.0.0.0:%s", port))
-	if err := http.ListenAndServe(addr, srv.Handler()); err != nil {
+	addr := slaveListenAddress(os.Getenv("SLAVE_HOST"), port)
+	listener, err := net.Listen("tcp", addr)
+	if err != nil {
 		slog.Error("Slave server startup failed", "error", err)
 		os.Exit(1)
 	}
+	slog.Info("Slave server listening", "address", addr)
+	if updater != nil {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			if err := updater.ConfirmStartup(ctx, listener.Addr()); err != nil {
+				slog.Warn("update startup confirmation failed", "error", err)
+			}
+		}()
+	}
+	if err := http.Serve(listener, srv.Handler()); err != nil {
+		slog.Error("Slave server startup failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+func slaveListenAddress(host, port string) string {
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	return net.JoinHostPort(host, port)
 }

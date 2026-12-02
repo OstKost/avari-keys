@@ -16,13 +16,13 @@ import (
 )
 
 type mockExecutor struct {
-	mu           sync.Mutex
-	commandsRun  []string
-	runHandler   func(name string, args ...string) (string, error)
-	rawHandler   func(name string, args ...string) (int, error)
-	activeRoute  string
-	natExisted   bool
-	routesTable  map[string][]string
+	mu          sync.Mutex
+	commandsRun []string
+	runHandler  func(name string, args ...string) (string, error)
+	rawHandler  func(name string, args ...string) (int, error)
+	activeRoute string
+	natExisted  bool
+	routesTable map[string][]string
 }
 
 func newMockExecutor() *mockExecutor {
@@ -679,5 +679,51 @@ func TestRestartInterface(t *testing.T) {
 	}
 	if !systemctlCalled {
 		t.Fatal("expected systemctl restart awg-quick@awg1 to be called")
+	}
+}
+
+func TestManagerGetStatusFrozenRequiresNoSuccessfulProbes(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		handshake int64
+		rx, tx    int64
+		success   bool
+		frozen    bool
+	}{
+		{"stale handshake with working service", time.Now().Unix() - 600, 100, 200, true, false},
+		{"stale handshake and no working services", time.Now().Unix() - 600, 100, 200, false, true},
+		{"new handshake and no working services", time.Now().Unix() - 30, 100, 200, false, false},
+		{"never connected with outbound traffic", 0, 0, 200, false, true},
+		{"never connected but service works", 0, 0, 200, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, exec, prober := setupTestEnvironment(t)
+			exec.runHandler = func(name string, args ...string) (string, error) {
+				if name == "ip" {
+					return "default dev awg1 scope link", nil
+				}
+				if name == "awg" {
+					return fmt.Sprintf("interface header\nkey psk endpoint allowed %d %d %d 25\n", tc.handshake, tc.rx, tc.tx), nil
+				}
+				return "", nil
+			}
+			prober.fetchIPFunc = func(_, _ string) (string, int, error) { return "", 0, errors.New("unavailable") }
+			prober.fetchStatusFunc = func(_, url string) (int, error) {
+				if tc.success && strings.Contains(url, "telegram") {
+					return 200, nil
+				}
+				return 0, errors.New("unavailable")
+			}
+			status, err := NewManagerWith(cfg, exec, prober).GetStatus(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if status.Targets[0].IsFrozen != tc.frozen {
+				t.Fatalf("IsFrozen=%v, want %v", status.Targets[0].IsFrozen, tc.frozen)
+			}
+			if tc.handshake > 0 && status.Targets[0].HandshakeAgeSec < 1 {
+				t.Fatal("handshake age missing")
+			}
+		})
 	}
 }

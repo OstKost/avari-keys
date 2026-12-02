@@ -32,11 +32,11 @@ type Issue struct {
 
 // AnalysisReport contains the synthesized results of conflict analysis
 type AnalysisReport struct {
-	OverallStatus string        `json:"overall_status"` // "HEALTHY", "WARNINGS", "CRITICAL_COLLISIONS"
-	TotalIssues   int           `json:"total_issues"`
-	ErrorCount    int           `json:"error_count"`
-	WarningCount  int           `json:"warning_count"`
-	Issues        []Issue       `json:"issues"`
+	OverallStatus string             `json:"overall_status"` // "HEALTHY", "WARNINGS", "CRITICAL_COLLISIONS"
+	TotalIssues   int                `json:"total_issues"`
+	ErrorCount    int                `json:"error_count"`
+	WarningCount  int                `json:"warning_count"`
+	Issues        []Issue            `json:"issues"`
 	RawProbe      *probe.ProbeResult `json:"raw_probe"`
 }
 
@@ -192,6 +192,50 @@ func (e *Engine) Analyze(res *probe.ProbeResult) *AnalysisReport {
 				CanAutoFix:      true,
 				AffectedService: svc.Name,
 			})
+		}
+	}
+
+	// 5. Requested protocol services must be installed and running on slave nodes.
+	if e.NodeRole != "master" {
+		protocolServices := map[string][]string{
+			"awg":           {"awg-quick@awg0"},
+			"hysteria2":     {"hysteria-server"},
+			"hy2":           {"hysteria-server"},
+			"hysteria":      {"hysteria-server"},
+			"mieru":         {"mita"},
+			"vless":         {"avari-vless"},
+			"vless+reality": {"avari-vless"},
+		}
+		serviceStatus := make(map[string]probe.ServiceCheck, len(res.Services))
+		for _, svc := range res.Services {
+			serviceStatus[svc.Name] = svc
+		}
+		seen := make(map[string]bool)
+		for _, protocol := range e.ExpectedProtocols {
+			protocol = strings.ToLower(strings.TrimSpace(protocol))
+			services := protocolServices[protocol]
+			for _, service := range services {
+				if seen[service] {
+					continue
+				}
+				seen[service] = true
+				svc, found := serviceStatus[service]
+				if found && (svc.Active || svc.Status == "running") {
+					continue
+				}
+				state := "не установлена или не запущена"
+				if found && svc.Status != "" {
+					state = svc.Status
+				}
+				report.Issues = append(report.Issues, Issue{
+					Code:            "protocol_service_not_running",
+					Severity:        SeverityError,
+					Title:           fmt.Sprintf("Протокол %s не готов", protocol),
+					Description:     fmt.Sprintf("Служба %s %s.", service, state),
+					Recommendation:  fmt.Sprintf("Установите и запустите службу %s, затем повторите диагностику.", service),
+					AffectedService: service,
+				})
+			}
 		}
 	}
 

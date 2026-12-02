@@ -1,0 +1,19 @@
+#!/bin/sh
+# The environment file contains paths only, never key material.
+set -eu
+: "${CERT_PATH:?CERT_PATH is required}"
+: "${KEY_PATH:?KEY_PATH is required}"
+
+# Caddy may replace the files separately. Do not restart with a mismatched pair.
+attempt=0
+while [ "$attempt" -lt 30 ]; do
+    cert_pub=$(openssl x509 -pubkey -noout < "$CERT_PATH" 2>/dev/null || true)
+    key_pub=$(openssl pkey -pubout < "$KEY_PATH" 2>/dev/null || true)
+    if [ -n "$cert_pub" ] && [ "$cert_pub" = "$key_pub" ]; then
+        exec systemctl try-restart hysteria-server.service
+    fi
+    attempt=$((attempt + 1))
+    sleep 1
+done
+echo 'Hysteria certificate and key are unavailable or do not match' >&2
+exit 1

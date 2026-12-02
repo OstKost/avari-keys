@@ -176,6 +176,18 @@ func (s *Store) List() ([]models.ClientListItem, error) {
 func (s *Store) Manage(ctx context.Context, method, name string) (*models.ClientResponse, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	lock, err := acquireWriterLock(ctx, s.File)
+	if err != nil {
+		return nil, fmt.Errorf("legacy VLESS writer busy: %w", err)
+	}
+	defer releaseWriterLock(lock)
+	if method != "GET" {
+		if _, fenceErr := readFence(s.File); fenceErr == nil {
+			return nil, errors.New("legacy VLESS writes fenced")
+		} else if !os.IsNotExist(fenceErr) {
+			return nil, fenceErr
+		}
+	}
 	cfg, old, err := s.load()
 	if err != nil {
 		return nil, fmt.Errorf("read dedicated config: %v", err)

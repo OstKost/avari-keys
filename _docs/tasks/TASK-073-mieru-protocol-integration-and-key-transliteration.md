@@ -4,7 +4,7 @@
 1. **Интеграция протокола Mieru (`enfein/mieru` & `avari-gate`/`mieru-admin`)**:
    - Поддержка Mieru как третьего протокола наряду с AmneziaWG и Hysteria 2.
    - Поддержка флага `has_mieru` у нод в БД SQLite, Master API и Slave API.
-   - Управление пользователями Mieru через локальный API `mieru-admin` (`http://127.0.0.1:9081/v1` с Bearer-токеном из `/etc/mieru-admin/token`) с fallback на CLI `mieru-admin user add`.
+   - Управление пользователями Mieru через локальный API Avari Server Gate (`http://127.0.0.1:9081/v1` с Bearer-токеном из `/etc/avari-server-gate/token`).
    - Генерация клиентского AvariGate JSON-профиля (`server`, `server_port: 28443`, `transport: "TCP"`, `username`, `password`) и URI-ссылки быстрого импорта `mierus://...` с QR-кодом для Hiddify / NekoBox.
    - Мониторинг доступности службы Mieru (`mieru_available`) в `HealthChecker`.
 2. **Транслитерация названий ключей**:

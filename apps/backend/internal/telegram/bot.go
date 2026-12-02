@@ -1263,7 +1263,7 @@ func (b *Bot) SendMessageWithMarkup(chatID int64, text string, parseMode string,
 
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("telegram API error (status %d): %s", resp.StatusCode, string(respBody))
+		return fmt.Errorf("telegram API error (status %d): %s", resp.StatusCode, strings.ReplaceAll(string(respBody), token, "[REDACTED]"))
 	}
 
 	return nil
@@ -1386,6 +1386,34 @@ func (b *Bot) BroadcastAlertWithMarkup(text string, markup any) error {
 			log.Printf("[TELEGRAM] Failed to send alert to chat %d: %v", c.ChatID, err)
 			lastErr = err
 		}
+	}
+	return lastErr
+}
+
+// NotifyUpdate sends release information only to subscribed administrators.
+func (b *Bot) NotifyUpdate(node models.Node, current, latest string) error {
+	if !b.IsEnabled() || b.storage == nil {
+		return fmt.Errorf("telegram is not configured")
+	}
+	chats, err := b.storage.ListTelegramChats(context.Background())
+	if err != nil {
+		return err
+	}
+	var lastErr error
+	delivered := false
+	for _, chat := range chats {
+		if !chat.IsAdmin || !chat.AlertsEnabled {
+			continue
+		}
+		message := fmt.Sprintf("Доступно обновление узла <b>%s</b> (#%d): %s → %s", html.EscapeString(node.Name), node.ID, html.EscapeString(current), html.EscapeString(latest))
+		if err := b.SendMessage(chat.ChatID, message, "HTML"); err != nil {
+			lastErr = err
+		} else {
+			delivered = true
+		}
+	}
+	if !delivered && lastErr == nil {
+		return fmt.Errorf("no subscribed administrators")
 	}
 	return lastErr
 }
@@ -1541,7 +1569,7 @@ func (b *Bot) NotifyCascadeEgressFrozen(node models.Node, target models.EgressTa
 		label = target.Interface
 	}
 
-	ageStr := ">3 мин"
+	ageStr := "ещё не установлен"
 	if target.HandshakeAgeSec > 0 {
 		ageStr = fmt.Sprintf("%d мин", target.HandshakeAgeSec/60)
 	}

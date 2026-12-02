@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Avari Slave pending updates
+
+[Timer]
+OnBootSec=6min
+OnUnitActiveSec=1min
+Unit=avari-update-recovery.service
+
+[Install]
+WantedBy=timers.target

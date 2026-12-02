@@ -36,11 +36,15 @@ func NewUUID() (string, error) {
 }
 
 func (profile Profile) Response(name string) (*models.ClientResponse, error) {
-	if profile.Server == "" || profile.Port < 1 || profile.Port > 65535 || profile.UUID == "" || profile.SNI == "" || profile.PublicKey == "" || profile.ShortID == "" {
+	return profile.response(name, true)
+}
+
+func (profile Profile) response(name string, legacyDefaults bool) (*models.ClientResponse, error) {
+	if profile.Server == "" || profile.Port < 1 || profile.Port > 65535 || profile.UUID == "" || profile.SNI == "" || profile.PublicKey == "" || (legacyDefaults && profile.ShortID == "") {
 		return nil, fmt.Errorf("incomplete VLESS Reality profile")
 	}
 	profile.Protocol = "vless"
-	if profile.Flow == "" {
+	if profile.Flow == "" && legacyDefaults {
 		profile.Flow = "xtls-rprx-vision"
 	}
 	if profile.Fingerprint == "" {
@@ -50,7 +54,13 @@ func (profile Profile) Response(name string) (*models.ClientResponse, error) {
 	if err != nil {
 		return nil, err
 	}
-	query := url.Values{"security": {"reality"}, "encryption": {"none"}, "pbk": {profile.PublicKey}, "fp": {profile.Fingerprint}, "sni": {profile.SNI}, "sid": {profile.ShortID}, "flow": {profile.Flow}, "type": {"tcp"}}
+	query := url.Values{"security": {"reality"}, "encryption": {"none"}, "pbk": {profile.PublicKey}, "fp": {profile.Fingerprint}, "sni": {profile.SNI}, "type": {"tcp"}}
+	if profile.ShortID != "" {
+		query.Set("sid", profile.ShortID)
+	}
+	if profile.Flow != "" {
+		query.Set("flow", profile.Flow)
+	}
 	uri := url.URL{Scheme: "vless", User: url.User(profile.UUID), Host: net.JoinHostPort(profile.Server, strconv.Itoa(profile.Port)), RawQuery: query.Encode(), Fragment: name}
 	return &models.ClientResponse{Name: name, Protocol: "vless", Config: string(config), VPNURI: uri.String()}, nil
 }

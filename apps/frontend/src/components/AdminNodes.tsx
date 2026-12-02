@@ -85,6 +85,16 @@ function NodeHealthBadge({ label, status }: { label: string; status?: AdminNode[
   );
 }
 
+function NodeAPIBadge({ status }: { status?: AdminNode['api_status'] }) {
+  const state = status?.state || 'unknown';
+  const labels = { available: 'Доступен', backup: 'Через резерв', unavailable: 'Недоступен', unknown: 'Нет свежих данных', blocked: 'Заблокирован' };
+  const reasons = { tls: 'Ошибка TLS', authorization: 'Ошибка авторизации', timeout: 'Тайм-аут', network: 'Ошибка сети', http: 'Ошибка HTTP', invalid_response: 'Некорректный ответ' };
+  const checked = status?.checked_at && !status.checked_at.startsWith('0001-') ? new Date(status.checked_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
+  return <div className="text-xs text-[#A8B4B7]" title={status?.category ? reasons[status.category] : undefined}>
+    API: {labels[state]}{checked && ` · ${checked}`}{status?.category && ` · ${reasons[status.category]}`}
+  </div>;
+}
+
 interface AdminNodesProps {
   onSelectNode?: (nodeId: number) => void;
 }
@@ -1250,6 +1260,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <NodeHealthBadge label="Сервер" status={node.server_status} />
                     <NodeHealthBadge label="Сеть" status={node.network_status} />
+                    <NodeAPIBadge status={node.api_status} />
                   </div>
 
                   {/* Detailed Checks, Hosts & Ports Block */}
@@ -1558,6 +1569,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                           <NodeHealthBadge label="Сервер" status={node.server_status} />
                           <NodeHealthBadge label="Сеть" status={node.network_status} />
                         </div>
+                        <NodeAPIBadge status={node.api_status} />
 
                         <div className="pt-1.5 space-y-1">
                           <div className="flex items-center justify-between gap-2">

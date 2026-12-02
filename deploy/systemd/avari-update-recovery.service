@@ -1,0 +1,11 @@
+[Unit]
+Description=Avari Slave update recovery watchdog
+After=network.target
+
+[Service]
+Type=oneshot
+User=root
+Environment=AVARI_UPDATE_STATE_PATH=/etc/avari-keys/update-mode.json
+Environment=AVARI_UPDATE_BINARY_PATH=/usr/local/bin/avari-slave
+Environment=AVARI_UPDATE_HEALTH_URL=http://127.0.0.1:8081/health
+ExecStart=/usr/local/libexec/avari-update-recovery update-recover

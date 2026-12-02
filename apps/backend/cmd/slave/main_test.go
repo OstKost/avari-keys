@@ -28,3 +28,15 @@ func TestSlaveCLI_EgressSubcommands(t *testing.T) {
 		t.Fatal("expected non-nil egress manager")
 	}
 }
+
+func TestSlaveListenAddress(t *testing.T) {
+	for _, tc := range []struct{ host, want string }{
+		{"", "127.0.0.1:8081"},
+		{"127.0.0.1", "127.0.0.1:8081"},
+		{"::1", "[::1]:8081"},
+	} {
+		if got := slaveListenAddress(tc.host, "8081"); got != tc.want {
+			t.Errorf("host %q: got %q, want %q", tc.host, got, tc.want)
+		}
+	}
+}
