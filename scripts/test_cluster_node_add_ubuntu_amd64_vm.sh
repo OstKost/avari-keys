@@ -16,8 +16,8 @@ XRAY_ARCHIVE_SHA256="b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed
 XRAY_BINARY_SHA256="e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d"
 XRAY_ARCHIVE="${AVARI_XRAY_AMD64_ARCHIVE:-/tmp/avari-xray-linux-amd64-v26.11.9.zip}"
 XRAY_RELEASE_URL="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip"
-PINNED_GATE_SHA256="e37dce552a171b7f62e9f9a809931fee7f9bcfe771869021e8bd81ace02e230e"
-PINNED_GATE_ARCHIVE="${AVARI_GATE_ARCHIVE:-/tmp/avari-server-gate-v1.0.0.tar.gz}"
+PINNED_GATE_SHA256="5fac69e2e393eef9357b43be98634fda75d4936d2913ae6096c866d7a7c8e660"
+PINNED_GATE_ARCHIVE="${AVARI_GATE_ARCHIVE:-/tmp/avari-server-gate-v1.1.0.tar.gz}"
 HY2_BINARY="${AVARI_HYSTERIA_AMD64:-/tmp/avari-task099-preflight.7MWbo1/hysteria-linux-amd64}"
 BASE_CACHE="${AVARI_UBUNTU_AMD64_BASE:-/tmp/avari-ubuntu-noble-amd64-20260911.img}"
 RUN_TIMEOUT="${AVARI_NODE_ADD_TIMEOUT_SECONDS:-1800}"
@@ -37,7 +37,7 @@ Usage: scripts/test_cluster_node_add_ubuntu_amd64_vm.sh [--help|--preflight|--ru
 --staged-gate-archive FILE --staged-gate-sha256 HEX
              Explicitly opt into a local staged Gate archive. Both flags are
              required together and the digest is checked locally and again by
-             cluster-ctl in the guest. The default stays pinned release v1.0.0.
+             cluster-ctl in the guest. The default stays pinned release v1.1.0.
 --protocol hysteria2|vless|hysteria2+vless
              Select an isolated protocol case; the default remains hysteria2.
              VLESS uses the pinned official Xray v26.11.9 Linux amd64 asset
@@ -92,7 +92,7 @@ if [[ -n "$STAGED_GATE_ARCHIVE" || -n "$STAGED_GATE_SHA256" ]]; then
 else
   GATE_ARCHIVE="$PINNED_GATE_ARCHIVE"
   GATE_SHA256="$PINNED_GATE_SHA256"
-  GATE_LABEL="PINNED_RELEASE_v1.0.0"
+  GATE_LABEL="PINNED_RELEASE_v1.1.0"
 fi
 
 have() { command -v "$1" >/dev/null 2>&1 || fail "missing command: $1"; }
