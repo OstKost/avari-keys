@@ -26,8 +26,12 @@ on:
           - 'slave-api'
           - 'master-api'
           - 'frontend-only'
+      target_node_id:
+        description: 'Стабильный ID узла для slave-api'
+        required: false
+        type: string
       target_host:
-        description: 'IP/Хост целевого VPS (для одиночного slave-api или master-api)'
+        description: 'IP/Хост целевого VPS (для master-api)'
         required: false
         default: ''
         type: string
@@ -52,7 +56,7 @@ jobs:
       - name: Check private deployment inventory
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
-          SLAVE_HOSTS: ${{ secrets.SLAVE_HOSTS }}
+          DEPLOY_NODE_INVENTORY: ${{ secrets.DEPLOY_NODE_INVENTORY }}
           CASCADE_GATEWAY_HOST: ${{ secrets.CASCADE_GATEWAY_HOST }}
           TELEGRAM_PROXY_SERVER: ${{ secrets.TELEGRAM_PROXY_SERVER }}
           NETWORK_PROBE_TARGETS: ${{ secrets.NETWORK_PROBE_TARGETS }}
@@ -106,6 +110,7 @@ jobs:
             apps/frontend/dist/
             scripts/avari-egress.py
             scripts/install_egress.sh
+            scripts/deploy_smoke.py
             deploy/systemd/avari-master.service
             deploy/systemd/avari-slave.service
             deploy/systemd/avari-update-recovery.service
@@ -135,6 +140,7 @@ jobs:
 
       - name: 🔑 Configure SSH Key
         env:
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
@@ -143,10 +149,11 @@ jobs:
             echo "❌ Error: Secret SSH_PRIVATE_KEY is not defined in GitHub repository secrets."
             exit 1
           fi
-          mkdir -p ~/.ssh
+          : "${SSH_KNOWN_HOSTS:?Missing trusted SSH host keys}"
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts)
           echo "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
 
       - name: 📦 Sync Frontend Static Files (Atomic Swap)
         env:
@@ -157,8 +164,8 @@ jobs:
         run: |
           : "${SSH_HOST:?SSH_HOST secret is required}"
           DEPLOY_TMP="/tmp/avari-front-${RUN_ID}"
-          SSH_CMD="ssh -i ~/.ssh/id_deploy -p ${SSH_PORT} -o StrictHostKeyChecking=accept-new ${SSH_USER}@${SSH_HOST}"
-          RSYNC_CMD="rsync -avz --delete -e \"ssh -i ~/.ssh/id_deploy -p ${SSH_PORT} -o StrictHostKeyChecking=accept-new\""
+          SSH_CMD="ssh -i ~/.ssh/id_deploy -p ${SSH_PORT} -o StrictHostKeyChecking=yes ${SSH_USER}@${SSH_HOST}"
+          RSYNC_CMD="rsync -avz --delete -e \"ssh -i ~/.ssh/id_deploy -p ${SSH_PORT} -o StrictHostKeyChecking=yes\""
 
           echo "==> Creating temporary frontend staging folder..."
           $SSH_CMD "mkdir -p ${DEPLOY_TMP} /var/www/avari-keys/frontend"
@@ -197,6 +204,7 @@ jobs:
 
       - name: 🔑 Configure SSH Key
         env:
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           SSH_HOST: ${{ github.event.inputs.target_host || secrets.SSH_HOST }}
           SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
@@ -205,10 +213,11 @@ jobs:
             echo "❌ Error: Secret SSH_PRIVATE_KEY is not defined in GitHub repository secrets."
             exit 1
           fi
-          mkdir -p ~/.ssh
+          : "${SSH_KNOWN_HOSTS:?Missing trusted SSH host keys}"
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts)
           echo "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
-          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null || true
 
       - name: 🚀 Deploy avari-master Binary & Restart
         env:
@@ -224,8 +233,8 @@ jobs:
           NETWORK_PROBE_INTERFACE: ${{ secrets.MASTER_PUBLIC_INTERFACE }}
         run: |
           DEPLOY_TMP="/tmp/avari-master-${RUN_ID}"
-          SSH_CMD="ssh -i ~/.ssh/id_deploy -p ${SSH_PORT} -o StrictHostKeyChecking=accept-new ${SSH_USER}@${TARGET_HOST}"
-          SCP_CMD="scp -i ~/.ssh/id_deploy -P ${SSH_PORT} -o StrictHostKeyChecking=accept-new"
+          SSH_CMD="ssh -i ~/.ssh/id_deploy -p ${SSH_PORT} -o StrictHostKeyChecking=yes ${SSH_USER}@${TARGET_HOST}"
+          SCP_CMD="scp -i ~/.ssh/id_deploy -P ${SSH_PORT} -o StrictHostKeyChecking=yes"
 
           echo "==> Deploying avari-master to ${TARGET_HOST}..."
           $SSH_CMD "mkdir -p ${DEPLOY_TMP} /usr/local/bin /opt/avari-keys/data"
@@ -268,30 +277,22 @@ jobs:
     outputs:
       indices: ${{ steps.parse.outputs.indices }}
     steps:
-      - name: Parse host list
+      - uses: actions/checkout@v4
+      - name: Select deployment node IDs
         id: parse
         env:
-          SLAVE_HOSTS: ${{ secrets.SLAVE_HOSTS }}
-          SINGLE_TARGET_HOST: ${{ github.event.inputs.target_host }}
-          TARGET_MODE: ${{ github.event.inputs.target }}
+          DEPLOY_NODE_INVENTORY: ${{ secrets.DEPLOY_NODE_INVENTORY }}
+          TARGET_NODE_ID: ${{ inputs.target_node_id }}
+          TARGET_MODE: ${{ inputs.target }}
         run: |
-          if [ "${TARGET_MODE}" = "slave-api" ] && [ -n "${SINGLE_TARGET_HOST}" ]; then
-            HOSTS="${SINGLE_TARGET_HOST}"
+          if [ "$TARGET_MODE" = slave-api ]; then
+            : "${TARGET_NODE_ID:?Select a stable node ID for slave-api}"
           else
-            HOSTS="${SLAVE_HOSTS}"
+            unset TARGET_NODE_ID
           fi
-          COUNT=$(printf '%s\n' ${HOSTS} | grep -v '^$' | wc -l | tr -d ' ')
-          if [ "${COUNT}" -eq 0 ]; then
-            JSON='["__none__"]'
-          else
-            JSON=$(seq 0 $((COUNT - 1)) | jq -R . | jq -s -c .)
-          fi
-          echo "indices=${JSON}" >> "$GITHUB_OUTPUT"
-          echo "Prepared ${COUNT} slave deployment slot(s)."
+          indices=$(python3 scripts/deploy_smoke.py matrix)
+          echo "indices=$indices" >> "$GITHUB_OUTPUT"
 
-  # ==========================================
-  # 5. Деплой каждой Slave-ноды (независимый, неблокирующий)
-  # ==========================================
   deploy-slave:
     name: ⚡ Deploy Slave (#${{ matrix.idx }})
     needs: prepare-slaves
@@ -315,22 +316,23 @@ jobs:
 
       - name: 🔑 Configure SSH Key
         env:
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
           SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
         run: |
           if [ -z "$SSH_PRIVATE_KEY" ]; then
             echo "❌ Error: Secret SSH_PRIVATE_KEY is not defined in GitHub repository secrets."
             exit 1
           fi
-          mkdir -p ~/.ssh
+          : "${SSH_KNOWN_HOSTS:?Missing trusted SSH host keys}"
+          install -d -m 700 ~/.ssh
+          (umask 077; printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts)
           echo "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/id_deploy
           chmod 600 ~/.ssh/id_deploy
 
       - name: 🚀 Deploy & Restart
         env:
-          HOST_INDEX: ${{ matrix.idx }}
-          SLAVE_HOSTS: ${{ secrets.SLAVE_HOSTS }}
-          SINGLE_TARGET_HOST: ${{ github.event.inputs.target_host }}
-          TARGET_MODE: ${{ github.event.inputs.target }}
+          NODE_ID: ${{ matrix.idx }}
+          DEPLOY_NODE_INVENTORY: ${{ secrets.DEPLOY_NODE_INVENTORY }}
           SSH_JUMP_HOST: ${{ secrets.SSH_JUMP_HOST }}
           CASCADE_GATEWAY_HOST: ${{ secrets.CASCADE_GATEWAY_HOST }}
           NETWORK_PROBE_INTERFACE: ${{ secrets.CASCADE_PUBLIC_INTERFACE }}
@@ -342,30 +344,17 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          if [ "${HOST_INDEX}" = "__none__" ]; then
-            echo "No slave hosts configured; skipping."
-            exit 0
-          fi
-          if [ "${TARGET_MODE}" = "slave-api" ] && [ -n "${SINGLE_TARGET_HOST}" ]; then
-            HOSTS="${SINGLE_TARGET_HOST}"
-          else
-            HOSTS="${SLAVE_HOSTS}"
-          fi
-          TARGET=$(printf '%s\n' ${HOSTS} | grep -v '^$' | sed -n "$((HOST_INDEX + 1))p")
-          if [ -z "${TARGET}" ]; then
-            echo "❌ Could not resolve host for slot #${HOST_INDEX}"
-            exit 1
-          fi
+          TARGET=$(python3 deploy-artifacts/scripts/deploy_smoke.py target)
           echo "::add-mask::${TARGET}"
           DEPLOY_TMP="/tmp/avari-slave-${RUN_ID}"
-          SSH_BASE_OPTS="-i ~/.ssh/id_deploy -p ${SSH_PORT} -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes"
-          SCP_BASE_OPTS="-O -i ~/.ssh/id_deploy -P ${SSH_PORT} -o StrictHostKeyChecking=accept-new -o ConnectTimeout=30"
+          SSH_BASE_OPTS="-i ~/.ssh/id_deploy -p ${SSH_PORT} -o StrictHostKeyChecking=yes -o ConnectTimeout=30 -o ServerAliveInterval=10 -o ServerAliveCountMax=3 -o TCPKeepAlive=yes"
+          SCP_BASE_OPTS="-O -i ~/.ssh/id_deploy -P ${SSH_PORT} -o StrictHostKeyChecking=yes -o ConnectTimeout=30"
 
           printf '%s\n' \
             'Host *' \
             '  IdentityFile ~/.ssh/id_deploy' \
             '  IdentitiesOnly yes' \
-            '  StrictHostKeyChecking accept-new' \
+            '  StrictHostKeyChecking yes' \
             '  TCPKeepAlive yes' \
             '  ServerAliveInterval 10' \
             '  ServerAliveCountMax 3' \
@@ -385,6 +374,10 @@ jobs:
               SCP_OPTS="$SCP_OPTS -J ${SSH_USER}@${SSH_JUMP_HOST}:${SSH_PORT}"
             fi
 
+            if ! ssh ${SSH_OPTS} "${SSH_USER}@${TARGET}" true >/dev/null 2>&1; then
+              echo "stage=ssh-preflight node=${NODE_ID} result=connection_or_host_key_failed"
+              return 1
+            fi
             ssh ${SSH_OPTS} ${SSH_USER}@${TARGET} "mkdir -p ${DEPLOY_TMP} /usr/local/bin /usr/local/libexec /etc/avari-keys /opt/avari-keys/data" || return 1
             ssh ${SSH_OPTS} ${SSH_USER}@${TARGET} "flock -x /etc/avari-keys/update-mode.json.lock sh -c 'rm -f /etc/avari-keys/update-recovery.ready; python3 -c '\''import json,os,sys; p=\"/etc/avari-keys/update-mode.json.status\"; d=json.load(open(p)) if os.path.exists(p) else {}; sys.exit(1 if d.get(\"state\")==\"pending\" else 0)'\'''" || { echo "Recovery disabled; refusing while update is pending or lock is unavailable"; return 1; }
             scp ${SCP_OPTS} deploy-artifacts/dist/linux-amd64/avari-slave ${SSH_USER}@${TARGET}:${DEPLOY_TMP}/avari-slave || return 1
@@ -421,40 +414,99 @@ jobs:
             fi
 
             ssh ${SSH_OPTS} ${SSH_USER}@${TARGET} "rm -rf ${DEPLOY_TMP} && systemctl daemon-reload && (systemctl is-active --quiet avari-slave && systemctl restart avari-slave || systemctl enable --now avari-slave) && systemctl is-active --quiet avari-slave && (if systemctl list-unit-files avari-slave-premium.service 2>/dev/null | grep -q avari-slave-premium.service; then (systemctl is-active --quiet avari-slave-premium && systemctl restart avari-slave-premium || systemctl enable --now avari-slave-premium) && systemctl is-active --quiet avari-slave-premium; fi) && echo 'Slave deployed and active'" || return 1
+            if ! ssh ${SSH_OPTS} "${SSH_USER}@${TARGET}" "python3 - listeners ${NODE_ID}" \
+                < deploy-artifacts/scripts/deploy_smoke.py; then
+              echo "stage=slave-loopback node=${NODE_ID} result=listener_or_health_failed"
+              return 1
+            fi
             return 0
           }
 
-          echo "==> [Node: ${TARGET}] Connecting & Deploying avari-slave..."
+          echo "==> [Node: ${NODE_ID}] Connecting & Deploying avari-slave..."
           DEPLOYED=0
           MAX_ATTEMPTS=3
           for ATTEMPT in $(seq 1 ${MAX_ATTEMPTS}); do
             if [ ${ATTEMPT} -gt 1 ]; then
-              echo "⏳ Retrying [Node: ${TARGET}] in 10s (Attempt ${ATTEMPT}/${MAX_ATTEMPTS})..."
+              echo "⏳ Retrying [Node: ${NODE_ID}] in 10s (Attempt ${ATTEMPT}/${MAX_ATTEMPTS})..."
               sleep 10
             fi
             if deploy_slave_node "${TARGET}"; then
               DEPLOYED=1
               break
             else
-              echo "⚠️ Attempt ${ATTEMPT}/${MAX_ATTEMPTS} for [Node: ${TARGET}] failed."
+              echo "⚠️ Attempt ${ATTEMPT}/${MAX_ATTEMPTS} for [Node: ${NODE_ID}] failed."
             fi
           done
 
           if [ ${DEPLOYED} -ne 1 ]; then
-            echo "❌ Node ${TARGET} unreachable after ${MAX_ATTEMPTS} attempts — deployment failed (non-blocking)"
+            echo "❌ Node ${NODE_ID} unreachable after ${MAX_ATTEMPTS} attempts — deployment failed"
             if [ -n "$TELEGRAM_BOT_TOKEN" ] && [ -n "$TELEGRAM_CHAT_ID" ]; then
               curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
                 --data-urlencode "chat_id=${TELEGRAM_CHAT_ID}" \
-                --data-urlencode "text=⚠️ CI/CD: не удалось обновить ноду ${TARGET} (${MAX_ATTEMPTS} попыток)" >/dev/null || true
+                --data-urlencode "text=⚠️ CI/CD: не удалось обновить ноду ${NODE_ID} (${MAX_ATTEMPTS} попыток)" >/dev/null || true
             fi
-            # Ошибка одной ноды не останавливает пайплайн.
+            exit 1
           else
-            echo "✅ Node ${TARGET} deployed and active"
+            echo "✅ Node ${NODE_ID} deployed and active"
           fi
 
       - name: 🧹 Cleanup SSH Credentials
         if: always()
         run: rm -rf ~/.ssh/id_deploy
+
+  post-deploy-smoke:
+    needs: [deploy-frontend, deploy-master, prepare-slaves, deploy-slave]
+    if: >-
+      ${{ !cancelled() &&
+          (needs.deploy-frontend.result != 'skipped' || needs.deploy-master.result != 'skipped' ||
+           needs.deploy-slave.result != 'skipped' || needs.prepare-slaves.result == 'failure') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: avari-build-artifacts
+          path: deploy-artifacts
+      - name: Verify deployment jobs
+        id: deployment
+        env:
+          RESULTS: ${{ toJSON(needs.*.result) }}
+        run: |
+          jq -e 'all(.[]; . == "success" or . == "skipped")' <<< "$RESULTS"
+      - name: Verify Slave APIs from Master
+        env:
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_HOST: ${{ (inputs.target == 'master-api' || inputs.target == 'all') && inputs.target_host || secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER || 'root' }}
+          SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
+        run: |
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "${SSH_KNOWN_HOSTS:?Missing trusted SSH host keys}" > "$ssh_dir/known_hosts"
+          printf '%s\n' "${SSH_PRIVATE_KEY:?Missing SSH private key}" > "$ssh_dir/key"
+          ssh_opts=(-o StrictHostKeyChecking=yes -o BatchMode=yes -o ConnectTimeout=15
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" -i "$ssh_dir/key" -p "$SSH_PORT")
+          master="$SSH_USER@$SSH_HOST"
+          remote_dir=$(ssh "${ssh_opts[@]}" "$master" 'mktemp -d /tmp/avari-smoke.XXXXXXXX')
+          [[ "$remote_dir" =~ ^/tmp/avari-smoke\.[a-zA-Z0-9]+$ ]]
+          cleanup() {
+            ssh "${ssh_opts[@]}" "$master" "rm -rf -- '$remote_dir'" || true
+            rm -rf "$ssh_dir"
+          }
+          trap cleanup EXIT
+          ssh "${ssh_opts[@]}" "$master" "umask 077; cat > '$remote_dir/master' && chmod 700 '$remote_dir/master'" \
+            < deploy-artifacts/dist/linux-amd64/avari-master
+          ssh "${ssh_opts[@]}" "$master" "python3 - master '$remote_dir/master'" < scripts/deploy_smoke.py
+      - name: Verify public panel
+        if: ${{ !cancelled() && steps.deployment.outcome == 'success' }}
+        env:
+          DEPLOY_NODE_INVENTORY: ${{ secrets.DEPLOY_NODE_INVENTORY }}
+          PANEL_SMOKE_URL: ${{ secrets.PANEL_SMOKE_URL }}
+          PANEL_SMOKE_USER: ${{ secrets.PANEL_SMOKE_USER }}
+          PANEL_SMOKE_PASSWORD: ${{ secrets.PANEL_SMOKE_PASSWORD }}
+        run: python3 scripts/deploy_smoke.py panel
 
   # ==========================================
   # 5. Публикация GitHub Release с бинарниками (на тег v*)

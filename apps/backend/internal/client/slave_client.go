@@ -113,6 +113,23 @@ func (e healthStatusError) Error() string {
 	return fmt.Sprintf("slave health check returned status %d", e)
 }
 
+type responseStatusError struct {
+	code    int
+	message string
+}
+
+func (e responseStatusError) Error() string { return e.message }
+func (e responseStatusError) Unwrap() error { return healthStatusError(e.code) }
+
+// ResponseStatus returns the HTTP status when Slave rejected a request.
+func ResponseStatus(err error) int {
+	var status healthStatusError
+	if errors.As(err, &status) {
+		return int(status)
+	}
+	return 0
+}
+
 // HealthFailureCategory returns a safe, address-free reason suitable for API responses.
 func HealthFailureCategory(err error) string {
 	if err == nil {
@@ -328,7 +345,7 @@ func (c *SlaveClient) getStats(ctx context.Context) (*models.StatsSummaryRespons
 	if resp.StatusCode != http.StatusOK {
 		var errResp map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&errResp)
-		return nil, fmt.Errorf("slave stats failed with status %d: %s", resp.StatusCode, errResp["error"])
+		return nil, responseStatusError{resp.StatusCode, fmt.Sprintf("slave stats failed with status %d: %s", resp.StatusCode, errResp["error"])}
 	}
 
 	var res models.StatsSummaryResponse
@@ -452,7 +469,7 @@ func (c *SlaveClient) getCascadeEgress(ctx context.Context) (*models.EgressStatu
 	if resp.StatusCode != http.StatusOK {
 		var errResp map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&errResp)
-		return nil, fmt.Errorf("slave get cascade egress failed with status %d: %s", resp.StatusCode, errResp["error"])
+		return nil, responseStatusError{resp.StatusCode, fmt.Sprintf("slave get cascade egress failed with status %d: %s", resp.StatusCode, errResp["error"])}
 	}
 
 	var res models.EgressStatusResponse
@@ -645,7 +662,7 @@ func (c *SlaveClient) getFirewallStatus(ctx context.Context) (*models.FirewallSt
 	if resp.StatusCode != http.StatusOK {
 		var errResp map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&errResp)
-		return nil, fmt.Errorf("slave get firewall status failed with status %d: %s", resp.StatusCode, errResp["error"])
+		return nil, responseStatusError{resp.StatusCode, fmt.Sprintf("slave get firewall status failed with status %d: %s", resp.StatusCode, errResp["error"])}
 	}
 
 	var res models.FirewallStatusResponse
