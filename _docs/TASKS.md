@@ -33,6 +33,8 @@
 | | | [TASK-106](./tasks/TASK-106-server-gate-openapi-drift.md) | | |
 | | | [TASK-107](./tasks/TASK-107-hysteria-caddy-certificate-renewal.md) | | |
 | | | [TASK-108](./tasks/TASK-108-slave-loopback-bind.md) | | |
+| | | [TASK-112](./tasks/TASK-112-release-v1.18.2.md) | | |
+| | | [TASK-110](./tasks/TASK-110-private-inventory-node-replacement.md), [TASK-111](./tasks/TASK-111-post-deploy-panel-smoke.md) | | |
 | | | | | [TASK-109](./tasks/TASK-109-egress-frozen-detection.md) |
 | | | | | [TASK-075](./tasks/TASK-075-vless-reality.md) |
 | | | | | [TASK-074](./tasks/TASK-074-cascade-egress-robust-multi-ip-probes-and-ui.md), [TASK-073](./tasks/TASK-073-mieru-protocol-integration-and-key-transliteration.md), [TASK-072](./tasks/TASK-072-ui-ux-polish.md), [TASK-071](./tasks/TASK-071-admin-mission-control-and-ux-overhaul.md), [TASK-070](./tasks/TASK-070-mobile-first-key-setup.md), [TASK-069](./tasks/TASK-069-tcp-udp-monitoring-split.md) |

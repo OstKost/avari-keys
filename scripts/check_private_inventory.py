@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from urllib.parse import urlsplit
 
 root = Path(__file__).resolve().parents[1]
 values = set()
@@ -15,6 +16,11 @@ for key, fields in [('NETWORK_PROBE_TARGETS', ('ip', 'domain')), ('CASCADE_EGRES
     if raw:
         for row in json.loads(raw):
             values.update(str(row[f]) for f in fields if row.get(f))
+for row in json.loads(os.environ.get("DEPLOY_NODE_INVENTORY") or "[]"):
+    values.add(row["ssh_host"])
+    api_host = urlsplit(row["api_url"]).hostname
+    if api_host and api_host not in {"127.0.0.1", "::1", "localhost"}:
+        values.add(api_host)
 if not values:
     print('No private inventory supplied; content scan skipped.')
     sys.exit(0)

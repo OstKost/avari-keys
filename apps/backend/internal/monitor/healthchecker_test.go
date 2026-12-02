@@ -407,6 +407,7 @@ func TestCascadeAutoFailover(t *testing.T) {
 
 func TestCascadeEgressFrozenAndRecoveryFlow(t *testing.T) {
 	var sentMessages []map[string]any
+	messageReceived := make(chan struct{}, 4)
 	var mu sync.Mutex
 
 	mockTG := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -416,6 +417,10 @@ func TestCascadeEgressFrozenAndRecoveryFlow(t *testing.T) {
 			var payload map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&payload)
 			sentMessages = append(sentMessages, payload)
+			select {
+			case messageReceived <- struct{}{}:
+			default:
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte(`{"ok": true, "result": {"message_id": 123}}`))
@@ -500,8 +505,18 @@ func TestCascadeEgressFrozenAndRecoveryFlow(t *testing.T) {
 		},
 	})
 
+	waitForMessage := func() {
+		t.Helper()
+		select {
+		case <-messageReceived:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for the queued Telegram alert")
+		}
+	}
+
 	// Round 1: Target is frozen -> expect Frozen alert sent to TG
 	checker.CollectTelemetry(ctx)
+	waitForMessage()
 
 	mu.Lock()
 	count := len(sentMessages)
@@ -530,6 +545,7 @@ func TestCascadeEgressFrozenAndRecoveryFlow(t *testing.T) {
 	// Round 3: Target recovers (isFrozen = false) -> expect Recovery notification
 	isFrozen.Store(false)
 	checker.CollectTelemetry(ctx)
+	waitForMessage()
 
 	mu.Lock()
 	count3 := len(sentMessages)
@@ -560,18 +576,18 @@ func TestCascadeEgressFrozenAndRecoveryFlow(t *testing.T) {
 	// Verify audit logs
 	actMu.Lock()
 	defer actMu.Unlock()
-	hasFrozenLog := false
-	hasRecoveredLog := false
+	frozenLogs := 0
+	recoveredLogs := 0
 	for _, act := range loggedActivities {
 		if act == "cascade_egress_frozen" {
-			hasFrozenLog = true
+			frozenLogs++
 		}
 		if act == "cascade_egress_recovered" {
-			hasRecoveredLog = true
+			recoveredLogs++
 		}
 	}
-	if !hasFrozenLog || !hasRecoveredLog {
-		t.Fatalf("expected both frozen and recovered audit logs, got: %v", loggedActivities)
+	if frozenLogs != 1 || recoveredLogs != 1 {
+		t.Fatalf("expected exactly one frozen and one recovered audit log, got: %v", loggedActivities)
 	}
 }
 

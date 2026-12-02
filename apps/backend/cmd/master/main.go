@@ -18,6 +18,14 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "check-slaves" {
+		if err := checkSlaves(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+
 	// Initialize structured logging (slog + standard log bridge)
 	logger.Init("avari-master")
 	if err := client.ConfigureSlaveRoutes(os.Getenv("SLAVE_ROUTES_JSON")); err != nil {
