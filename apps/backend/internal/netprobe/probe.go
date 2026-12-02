@@ -36,7 +36,7 @@ func TargetsFromEnv() []Target {
 	}
 	for _, t := range targets {
 		ip := net.ParseIP(t.IP)
-		if t.NodeID <= 0 || ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate() || t.Port < 1 || t.Port > 65535 || t.Domain == "" || strings.ContainsAny(t.Domain, " /:;\\") {
+		if t.NodeID <= 0 || (t.IP != "" && (ip == nil || !ip.IsGlobalUnicast() || ip.IsPrivate())) || t.Port < 1 || t.Port > 65535 || t.Domain == "" || strings.ContainsAny(t.Domain, " /:;\\") {
 			log.Printf("[PROBE] invalid target configuration for node %d", t.NodeID)
 			return nil
 		}
@@ -54,6 +54,10 @@ func Run(ctx context.Context, source string, targets []Target) []models.NetworkP
 	return out
 }
 func Check(ctx context.Context, source string, t Target) models.NetworkProbe {
+	return check(ctx, source, t, net.DefaultResolver.LookupHost)
+}
+
+func check(ctx context.Context, source string, t Target, lookup func(context.Context, string) ([]string, error)) models.NetworkProbe {
 	iface := strings.TrimSpace(os.Getenv("NETWORK_PROBE_INTERFACE"))
 	p := models.NetworkProbe{NodeID: t.NodeID, Source: source, Interface: iface, StatusDetail: models.StatusDetail{State: "green", CheckedAt: time.Now().UTC()}, Checks: []models.ProbeCheck{}}
 	dialer, bindErr := interfaceDialer(iface)
@@ -65,34 +69,57 @@ func Check(ctx context.Context, source string, t Target) models.NetworkProbe {
 	dns := models.ProbeCheck{Kind: "dns", Target: t.Domain}
 	dctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	start := time.Now()
-	ips, err := net.DefaultResolver.LookupHost(dctx, t.Domain)
+	ips, err := lookup(dctx, t.Domain)
 	cancel()
 	dns.LatencyMs = time.Since(start).Milliseconds()
 	dns.OK = err == nil
+	targetIP := t.IP
 	if err != nil {
 		dns.Error = err.Error()
 	} else {
 		matches := false
 		for _, ip := range ips {
-			if net.ParseIP(ip).Equal(net.ParseIP(t.IP)) {
+			parsed := net.ParseIP(ip)
+			if parsed != nil && t.IP != "" && parsed.Equal(net.ParseIP(t.IP)) {
 				matches = true
 			}
+			if parsed == nil || !parsed.IsGlobalUnicast() || parsed.IsPrivate() {
+				continue
+			}
+			if targetIP == "" {
+				targetIP = parsed.String()
+			}
 		}
-		if !matches {
+		if t.IP != "" && !matches {
 			dns.OK = false
 			dns.Error = "DNS не содержит настроенный публичный IP"
+		} else if targetIP == "" {
+			dns.OK = false
+			dns.Error = "DNS не содержит публичных адресов"
 		}
 	}
 	p.Checks = append(p.Checks, dns)
-	for _, host := range []string{t.IP, t.Domain} {
+	hosts := []string{targetIP, t.Domain}
+	for _, host := range hosts {
 		kind := "ip"
 		if host == t.Domain {
 			kind = "domain"
 		}
+		// DNS-tracked checks use the same validated address for the entire sample.
+		probeHost := host
+		if t.IP == "" {
+			probeHost = targetIP
+		}
+		if probeHost == "" {
+			for _, suffix := range []string{"_icmp", "_tcp"} {
+				p.Checks = append(p.Checks, models.ProbeCheck{Kind: kind + suffix, Target: host, Error: "DNS не предоставил публичный адрес"})
+			}
+			continue
+		}
 		c := models.ProbeCheck{Kind: kind + "_icmp", Target: host}
 		cctx, stop := context.WithTimeout(ctx, 3*time.Second)
 		start = time.Now()
-		output, pingErr := exec.CommandContext(cctx, "ping", pingArguments(iface, host)...).Output()
+		output, pingErr := exec.CommandContext(cctx, "ping", pingArguments(iface, probeHost)...).Output()
 		err = pingErr
 		stop()
 		c.OK = err == nil
@@ -109,7 +136,7 @@ func Check(ctx context.Context, source string, t Target) models.NetworkProbe {
 		c = models.ProbeCheck{Kind: kind + "_tcp", Target: net.JoinHostPort(host, strconv.Itoa(t.Port))}
 		cctx, stop = context.WithTimeout(ctx, 3*time.Second)
 		start = time.Now()
-		conn, e := dialer.DialContext(cctx, "tcp", c.Target)
+		conn, e := dialer.DialContext(cctx, "tcp", net.JoinHostPort(probeHost, strconv.Itoa(t.Port)))
 		stop()
 		c.OK = e == nil
 		c.LatencyMs = time.Since(start).Milliseconds()
@@ -147,7 +174,7 @@ func Check(ctx context.Context, source string, t Target) models.NetworkProbe {
 		if !anyReachable {
 			p.Reason = "Узел полностью недоступен по публичной сети (ICMP и TCP не отвечают)"
 		} else if dnsFailed {
-			p.Reason = "DNS не содержит настроенный публичный IP узла"
+			p.Reason = "Ошибка DNS: " + dns.Error
 		} else if tcpFailed && icmpPassed {
 			p.Reason = "TCP-порт (HTTP/S) заблокирован ТСПУ/провайдером. Замаскированный UDP-трафик VPN (AmneziaWG/Hysteria2) работает независимо"
 		} else {

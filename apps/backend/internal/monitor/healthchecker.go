@@ -36,6 +36,7 @@ type HealthChecker struct {
 	logActivity      func(category models.AuditLogCategory, action string, details string)
 
 	serverStatuses  map[int64]models.StatusDetail
+	apiStatuses     map[int64]models.SlaveAPIStatus
 	networkProbes   map[int64][]models.NetworkProbe
 	nodeStates      map[int64]bool         // nodeID -> isOnline
 	nodeLatencies   map[int64]int64        // nodeID -> latencyMs
@@ -44,13 +45,22 @@ type HealthChecker struct {
 	prevNodeRaw     map[int64]rawCounters  // nodeID -> raw counters
 	cachedDashboard *models.DashboardStatsResponse
 
-	failoverFailures map[int64]int              // nodeID -> consecutive egress failure count
-	failoverCooldown map[int64]time.Time        // nodeID -> cooldown expiration
+	failoverFailures map[int64]int               // nodeID -> consecutive egress failure count
+	failoverCooldown map[int64]time.Time         // nodeID -> cooldown expiration
 	frozenAlerts     map[string]frozenAlertState // "nodeID:iface" -> alert state
 
-	mu       sync.RWMutex
-	stopChan chan struct{}
-	wg       sync.WaitGroup
+	mu          sync.RWMutex
+	alertMu     sync.Mutex
+	alerts      map[string]func()
+	alertWorker bool
+	running     bool
+	telemetryMu sync.Mutex
+	pollScanMu  sync.Mutex
+	pollMu      sync.Mutex
+	unblockMu   sync.Mutex
+	polling     map[int64]bool
+	stopChan    chan struct{}
+	wg          sync.WaitGroup
 }
 
 // Config for HealthChecker.
@@ -99,6 +109,7 @@ func NewHealthChecker(cfg Config) *HealthChecker {
 		logActivity:      cfg.LogActivity,
 		nodeStates:       make(map[int64]bool),
 		serverStatuses:   make(map[int64]models.StatusDetail),
+		apiStatuses:      make(map[int64]models.SlaveAPIStatus),
 		networkProbes:    make(map[int64][]models.NetworkProbe),
 		nodeLatencies:    make(map[int64]int64),
 		nodeFailures:     make(map[int64]int),
@@ -108,11 +119,15 @@ func NewHealthChecker(cfg Config) *HealthChecker {
 		failoverCooldown: make(map[int64]time.Time),
 		frozenAlerts:     make(map[string]frozenAlertState),
 		stopChan:         make(chan struct{}),
+		polling:          make(map[int64]bool),
 	}
 }
 
 // Start runs the background monitoring loop.
 func (h *HealthChecker) Start(ctx context.Context) {
+	h.mu.Lock()
+	h.running = true
+	h.mu.Unlock()
 	h.wg.Add(1)
 	go h.run(ctx)
 	log.Printf("[MONITOR] HealthChecker & Telemetry Collector started (interval: %v, timeout: %v)", h.interval, h.nodeTimeout)
@@ -122,16 +137,23 @@ func (h *HealthChecker) Start(ctx context.Context) {
 func (h *HealthChecker) Stop() {
 	close(h.stopChan)
 	h.wg.Wait()
+	h.mu.Lock()
+	h.running = false
+	h.mu.Unlock()
 	log.Println("[MONITOR] HealthChecker stopped")
 }
 
 func (h *HealthChecker) run(ctx context.Context) {
 	defer h.wg.Done()
+	defer func() { h.mu.Lock(); h.running = false; h.mu.Unlock() }()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	// Initial check on startup after short delay
 	select {
 	case <-time.After(1 * time.Second):
-		h.collectTelemetryAndHealth(ctx, true)
+		h.startPoll(ctx, true)
+		h.startTelemetry(ctx)
 	case <-h.stopChan:
 		return
 	case <-ctx.Done():
@@ -156,12 +178,16 @@ func (h *HealthChecker) run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			h.collectTelemetryAndHealth(ctx, false)
+			h.startPoll(ctx, false)
+			h.startTelemetry(ctx)
 		case <-unblockTicker.C:
-			h.ProbeBlockedNodes(ctx)
+			if h.unblockMu.TryLock() {
+				h.wg.Add(1)
+				go func() { defer h.wg.Done(); defer h.unblockMu.Unlock(); h.ProbeBlockedNodes(ctx) }()
+			}
 		case <-billingTicker.C:
 			if h.bot != nil {
-				_ = h.bot.BroadcastBillingReminders(ctx)
+				h.enqueueAlert("billing", func() { _ = h.bot.BroadcastBillingReminders(ctx) })
 			}
 		}
 	}
@@ -169,10 +195,77 @@ func (h *HealthChecker) run(ctx context.Context) {
 
 // CollectTelemetry manually triggers an immediate telemetry collection cycle.
 func (h *HealthChecker) CollectTelemetry(ctx context.Context) {
-	h.collectTelemetryAndHealth(ctx, false)
+	h.telemetryMu.Lock()
+	defer h.telemetryMu.Unlock()
+	h.mu.RLock()
+	publish := !h.running
+	h.mu.RUnlock()
+	h.collectTelemetryAndHealth(ctx, false, publish)
 }
 
-func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial bool) {
+// startTelemetry skips overlapping collections so counters are processed in order.
+func (h *HealthChecker) startTelemetry(ctx context.Context) {
+	if !h.telemetryMu.TryLock() {
+		return
+	}
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		defer h.telemetryMu.Unlock()
+		h.collectTelemetryAndHealth(ctx, false, false)
+	}()
+}
+
+// startPoll starts independent per-node checks, without waiting for any node.
+func (h *HealthChecker) startPoll(ctx context.Context, initial bool) {
+	if !h.pollScanMu.TryLock() {
+		return
+	}
+	h.wg.Add(1)
+	go func() {
+		defer h.wg.Done()
+		defer h.pollScanMu.Unlock()
+		if h.storage == nil {
+			return
+		}
+		nodes, err := h.storage.ListNodes(ctx)
+		if err != nil {
+			return
+		}
+		for _, n := range nodes {
+			if !n.IsActive {
+				continue
+			}
+			if n.IsBlocked {
+				h.publishHealth(n, false, 0, nil, nil, initial)
+				continue
+			}
+			h.pollMu.Lock()
+			if h.polling[n.ID] {
+				h.pollMu.Unlock()
+				continue
+			}
+			h.polling[n.ID] = true
+			h.pollMu.Unlock()
+			h.wg.Add(1)
+			go func(n models.Node) {
+				defer h.wg.Done()
+				defer func() { h.pollMu.Lock(); delete(h.polling, n.ID); h.pollMu.Unlock() }()
+				probeCtx, cancel := context.WithTimeout(ctx, h.nodeTimeout)
+				start := time.Now()
+				health, err := client.NewSlaveClient(n.APIURL, n.APIKey).CheckHealth(probeCtx)
+				latency := time.Since(start).Milliseconds()
+				cancel()
+				if ctx.Err() != nil {
+					return
+				}
+				h.publishHealth(n, err == nil && health != nil && health.Status == "ok", latency, health, err, initial)
+			}(n)
+		}
+	}()
+}
+
+func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial, publish bool) {
 	if h.storage == nil {
 		return
 	}
@@ -205,13 +298,12 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 
 	var wg sync.WaitGroup
 	type nodeResult struct {
-		activeEgress string
-		node         models.Node
-		online       bool
-		latencyMs    int64
-		health       *models.HealthResponse
-		stats        *models.StatsSummaryResponse
-		err          error
+		activeEgress  string
+		node          models.Node
+		online        bool
+		latencyMs     int64
+		stats         *models.StatsSummaryResponse
+		currentOnline bool
 	}
 
 	resultsChan := make(chan nodeResult, len(nodes))
@@ -222,11 +314,13 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 		}
 
 		if node.IsBlocked {
+			if publish {
+				h.publishHealth(node, false, 0, nil, nil, isInitial)
+			}
 			resultsChan <- nodeResult{
 				node:      node,
 				online:    false,
 				latencyMs: 0,
-				err:       fmt.Errorf("server is blocked"),
 			}
 			continue
 		}
@@ -237,32 +331,20 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 
 			slaveCli := client.NewSlaveClient(n.APIURL, n.APIKey)
 
-			// Attempt #1
-			pingCtx1, cancel1 := context.WithTimeout(ctx, h.nodeTimeout)
+			// One budget covers the primary and optional backup route.
+			pingCtx, cancel := context.WithTimeout(ctx, h.nodeTimeout)
 			start := time.Now()
-			health, hErr := slaveCli.CheckHealth(pingCtx1)
+			health, hErr := slaveCli.CheckHealth(pingCtx)
 			latency := time.Since(start).Milliseconds()
-			cancel1()
-
+			cancel()
 			isOnline := hErr == nil && health != nil && health.Status == "ok"
-
-			// Immediate retry (Attempt #2) if Attempt #1 failed due to network jitter / transient timeout
-			if !isOnline && ctx.Err() == nil {
-				time.Sleep(500 * time.Millisecond)
-				pingCtx2, cancel2 := context.WithTimeout(ctx, h.nodeTimeout)
-				start2 := time.Now()
-				health2, hErr2 := slaveCli.CheckHealth(pingCtx2)
-				latency2 := time.Since(start2).Milliseconds()
-				cancel2()
-
-				if hErr2 == nil && health2 != nil && health2.Status == "ok" {
-					isOnline = true
-					health = health2
-					hErr = nil
-					latency = latency2
-				} else if hErr2 != nil {
-					hErr = hErr2
-				}
+			var currentOnline bool
+			if publish {
+				currentOnline = h.publishHealth(n, isOnline, latency, health, hErr, isInitial)
+			} else {
+				h.mu.RLock()
+				currentOnline = h.nodeStates[n.ID]
+				h.mu.RUnlock()
 			}
 
 			var statsResp *models.StatsSummaryResponse
@@ -327,7 +409,7 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 											target.Interface, target.Label, roleStr, n.Name, n.ID))
 								}
 								if h.bot != nil {
-									h.bot.NotifyCascadeEgressFrozen(n, target, isActive)
+									h.enqueueAlert(fmt.Sprintf("frozen:%d:%s", n.ID, target.Interface), func() { h.bot.NotifyCascadeEgressFrozen(n, target, isActive) })
 								}
 							}
 						} else {
@@ -356,7 +438,7 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 											target.Interface, target.Label, roleStr, n.Name, n.ID))
 								}
 								if h.bot != nil {
-									h.bot.NotifyCascadeEgressRecovered(n, target, isActive)
+									h.enqueueAlert(fmt.Sprintf("frozen:%d:%s", n.ID, target.Interface), func() { h.bot.NotifyCascadeEgressRecovered(n, target, isActive) })
 								}
 							}
 						}
@@ -469,7 +551,8 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 										}
 
 										if h.bot != nil {
-											h.bot.NotifyCascadeFailover(n, status.ActiveInterface, candidate.Interface, oldLabel, newLabel, activeTarget.Reason)
+											from, to, reason := status.ActiveInterface, candidate.Interface, activeTarget.Reason
+											h.enqueueAlert(fmt.Sprintf("failover:%d", n.ID), func() { h.bot.NotifyCascadeFailover(n, from, to, oldLabel, newLabel, reason) })
 										}
 									}
 								} else {
@@ -486,13 +569,12 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 				}
 			}
 			resultsChan <- nodeResult{
-				activeEgress: activeEgress,
-				node:         n,
-				health:       health,
-				online:       isOnline,
-				latencyMs:    latency,
-				stats:        statsResp,
-				err:          hErr,
+				activeEgress:  activeEgress,
+				node:          n,
+				online:        isOnline,
+				latencyMs:     latency,
+				stats:         statsResp,
+				currentOnline: currentOnline,
 			}
 		}(node)
 	}
@@ -522,95 +604,10 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 		isOnline := res.online
 		latency := res.latencyMs
 
-		h.mu.Lock()
-		status := models.StatusDetail{State: "green", CheckedAt: time.Now().UTC()}
-		if n.IsBlocked {
-			status.State = "blocked"
-			status.Reason = n.BlockedReason
-			if status.Reason == "" {
-				status.Reason = "Прямой доступ к узлу заблокирован из РФ"
-			}
-		} else if !isOnline {
-			status.State = "red"
-			status.Reason = "API ноды недоступен; работа сервера не подтверждена"
-		} else if res.health != nil && (!res.health.AWGAvailable || (n.HasHysteria && !res.health.HysteriaAvailable) || (n.HasMieru && !res.health.MieruAvailable) || (n.HasVless && !res.health.VlessAvailable)) {
-			status.State = "yellow"
-			status.Reason = "API отвечает, но настроенная VPN-служба недоступна"
-		}
-		h.serverStatuses[n.ID] = status
-		wasOnline, existed := h.nodeStates[n.ID]
-		prevFails := h.nodeFailures[n.ID]
-
-		var shouldNotifyDown bool
-		var shouldNotifyRecover bool
-		var currentOnline bool
-
-		if n.IsBlocked {
-			h.nodeStates[n.ID] = false
-			h.nodeLatencies[n.ID] = 0
-			h.nodeFailures[n.ID] = 0
-			currentOnline = false
-		} else if isOnline {
-			h.nodeFailures[n.ID] = 0
-			h.nodeStates[n.ID] = true
-			h.nodeLatencies[n.ID] = latency
-			currentOnline = true
-			if existed && !wasOnline {
-				shouldNotifyRecover = true
-			}
-		} else {
-			h.nodeFailures[n.ID] = prevFails + 1
-			h.nodeLatencies[n.ID] = 0
-			if h.nodeFailures[n.ID] >= h.failureThreshold {
-				h.nodeStates[n.ID] = false
-				currentOnline = false
-				if existed && wasOnline {
-					shouldNotifyDown = true
-				} else if !existed && !isInitial {
-					shouldNotifyDown = true
-				}
-			} else {
-				// While below failure threshold, preserve previous online state for status / dashboard
-				if existed {
-					currentOnline = wasOnline
-				} else {
-					currentOnline = false
-					h.nodeStates[n.ID] = false
-				}
-				log.Printf("[MONITOR] ⚠️ Node probe failed for #%d %s (%s): %v (consecutive fails: %d/%d)", n.ID, n.Name, n.APIURL, res.err, h.nodeFailures[n.ID], h.failureThreshold)
-			}
-		}
-		h.mu.Unlock()
-
-		if currentOnline {
+		if res.currentOnline {
 			onlineNodesCount++
 			totalLatencySum += latency
 			latencyCount++
-		}
-
-		if shouldNotifyDown {
-			errReason := "Не отвечает (таймаут или ошибка подключения)"
-			if res.err != nil {
-				errReason = res.err.Error()
-			}
-			h.mu.RLock()
-			fails := h.nodeFailures[n.ID]
-			h.mu.RUnlock()
-			log.Printf("[MONITOR] 🚨 Node DOWN: #%d %s (%s) - %s (consecutive fails: %d)", n.ID, n.Name, n.APIURL, errReason, fails)
-			if h.logActivity != nil {
-				h.logActivity(models.CategorySystem, "node_down", fmt.Sprintf("Сервер «%s» (#%d) стал недоступен: %s", n.Name, n.ID, errReason))
-			}
-			if h.bot != nil && h.bot.IsEnabled() {
-				h.bot.NotifyNodeDown(n, errReason)
-			}
-		} else if shouldNotifyRecover {
-			log.Printf("[MONITOR] ✅ Node RECOVERED: #%d %s (%s) - %dms", n.ID, n.Name, n.APIURL, latency)
-			if h.logActivity != nil {
-				h.logActivity(models.CategorySystem, "node_recovered", fmt.Sprintf("Сервер «%s» (#%d) восстановил работу (пинг: %d ms)", n.Name, n.ID, latency))
-			}
-			if h.bot != nil && h.bot.IsEnabled() {
-				h.bot.NotifyNodeRecovered(n, latency)
-			}
 		}
 
 		// Telemetry Delta Processing
@@ -811,6 +808,132 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 }
 
 // GetLatestDashboardStats returns the latest telemetry snapshot (cached or generated).
+// publishHealth updates the API status before telemetry or diagnostics can block.
+func (h *HealthChecker) publishHealth(n models.Node, online bool, latency int64, health *models.HealthResponse, probeErr error, initial bool) bool {
+	status := models.StatusDetail{State: "green", CheckedAt: time.Now().UTC()}
+	if n.IsBlocked {
+		status.State, status.Reason = "blocked", n.BlockedReason
+		if status.Reason == "" {
+			status.Reason = "Прямой доступ к узлу заблокирован из РФ"
+		}
+	} else if !online {
+		status.State, status.Reason = "red", "API ноды недоступен; работа сервера не подтверждена"
+	} else if health != nil && (!health.AWGAvailable || (n.HasHysteria && !health.HysteriaAvailable) || (n.HasMieru && !health.MieruAvailable) || (n.HasVless && !health.VlessAvailable)) {
+		status.State, status.Reason = "yellow", "API отвечает, но настроенная VPN-служба недоступна"
+	}
+	h.mu.Lock()
+	h.serverStatuses[n.ID] = status
+	h.apiStatuses[n.ID] = makeAPIStatus(n.IsBlocked, online, health, probeErr)
+	wasOnline, existed := h.nodeStates[n.ID]
+	current, down, recovered := false, false, false
+	switch {
+	case n.IsBlocked:
+		h.nodeStates[n.ID], h.nodeLatencies[n.ID], h.nodeFailures[n.ID] = false, 0, 0
+	case online:
+		h.nodeStates[n.ID], h.nodeLatencies[n.ID], h.nodeFailures[n.ID] = true, latency, 0
+		current, recovered = true, existed && !wasOnline
+	default:
+		h.nodeFailures[n.ID]++
+		h.nodeLatencies[n.ID] = 0
+		if h.nodeFailures[n.ID] >= h.failureThreshold {
+			h.nodeStates[n.ID] = false
+			down = (existed && wasOnline) || (!existed && !initial)
+		} else if existed {
+			current = wasOnline
+		} else {
+			h.nodeStates[n.ID] = false
+		}
+	}
+	h.mu.Unlock()
+	// Use a fixed message: network errors may contain URLs or credentials.
+	if down {
+		reason := "API ноды недоступен"
+		log.Printf("[MONITOR] Node DOWN: #%d %s", n.ID, n.Name)
+		if h.logActivity != nil {
+			h.logActivity(models.CategorySystem, "node_down", fmt.Sprintf("Сервер «%s» (#%d) стал недоступен: %s", n.Name, n.ID, reason))
+		}
+		if h.bot != nil && h.bot.IsEnabled() {
+			h.enqueueAlert(fmt.Sprintf("node:%d", n.ID), func() { h.bot.NotifyNodeDown(n, reason) })
+		}
+	} else if recovered {
+		log.Printf("[MONITOR] Node RECOVERED: #%d %s", n.ID, n.Name)
+		if h.logActivity != nil {
+			h.logActivity(models.CategorySystem, "node_recovered", fmt.Sprintf("Сервер «%s» (#%d) восстановил работу (пинг: %d ms)", n.Name, n.ID, latency))
+		}
+		if h.bot != nil && h.bot.IsEnabled() {
+			h.enqueueAlert(fmt.Sprintf("node:%d", n.ID), func() { h.bot.NotifyNodeRecovered(n, latency) })
+		}
+	}
+	return current
+}
+
+func makeAPIStatus(blocked, online bool, health *models.HealthResponse, err error) models.SlaveAPIStatus {
+	s := models.SlaveAPIStatus{State: "available", CheckedAt: time.Now().UTC()}
+	switch {
+	case blocked:
+		s.State = "blocked"
+	case !online:
+		s.State = "unavailable"
+		s.Category = client.HealthFailureCategory(err)
+		if s.Category == "" {
+			s.Category = "invalid_response"
+		}
+	case health != nil && health.ViaBackup:
+		s.State = "backup"
+	}
+	return s
+}
+
+func (h *HealthChecker) apiStatus(node models.Node) models.SlaveAPIStatus {
+	h.mu.RLock()
+	status, exists := h.apiStatuses[node.ID]
+	h.mu.RUnlock()
+	if node.IsBlocked {
+		return models.SlaveAPIStatus{State: "blocked", CheckedAt: status.CheckedAt}
+	}
+	if !exists || time.Since(status.CheckedAt) > 3*h.interval {
+		return models.SlaveAPIStatus{State: "unknown", CheckedAt: status.CheckedAt}
+	}
+	return status
+}
+
+// enqueueAlert bounds queued work and coalesces pending notifications per key.
+func (h *HealthChecker) enqueueAlert(id string, send func()) {
+	h.alertMu.Lock()
+	if h.alerts == nil {
+		h.alerts = make(map[string]func())
+	}
+	if _, exists := h.alerts[id]; !exists && len(h.alerts) >= 64 {
+		h.alertMu.Unlock()
+		return
+	}
+	h.alerts[id] = send
+	if h.alertWorker {
+		h.alertMu.Unlock()
+		return
+	}
+	h.alertWorker = true
+	h.alertMu.Unlock()
+	go func() {
+		for {
+			h.alertMu.Lock()
+			var send func()
+			for id, next := range h.alerts {
+				send = next
+				delete(h.alerts, id)
+				break
+			}
+			if send == nil {
+				h.alertWorker = false
+				h.alertMu.Unlock()
+				return
+			}
+			h.alertMu.Unlock()
+			send()
+		}
+	}()
+}
+
 func (h *HealthChecker) GetLatestDashboardStats(ctx context.Context) *models.DashboardStatsResponse {
 	h.mu.RLock()
 	cached := h.cachedDashboard
@@ -820,14 +943,14 @@ func (h *HealthChecker) GetLatestDashboardStats(ctx context.Context) *models.Das
 		return cached
 	}
 
-	h.collectTelemetryAndHealth(ctx, false)
+	h.CollectTelemetry(ctx)
 
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	return h.cachedDashboard
 }
 
-// CheckAllNodes returns real-time status and latency for all nodes.
+// CheckAllNodes returns cached status without waiting for unprobed nodes.
 func (h *HealthChecker) CheckAllNodes(ctx context.Context) ([]models.NodeWithStatus, error) {
 	if h.storage == nil {
 		return nil, fmt.Errorf("storage is not initialized")
@@ -847,7 +970,7 @@ func (h *HealthChecker) CheckAllNodes(ctx context.Context) ([]models.NodeWithSta
 			defer wg.Done()
 
 			h.mu.RLock()
-			isOnline, exists := h.nodeStates[node.ID]
+			isOnline := h.nodeStates[node.ID]
 			latency := h.nodeLatencies[node.ID]
 			status, hasStatus := h.serverStatuses[node.ID]
 			probes := append([]models.NetworkProbe{}, h.networkProbes[node.ID]...)
@@ -870,22 +993,9 @@ func (h *HealthChecker) CheckAllNodes(ctx context.Context) ([]models.NodeWithSta
 				status.Reason = "Результат проверки сервера устарел"
 			}
 
-			if !exists && !node.IsBlocked {
-				pingCtx, cancel := context.WithTimeout(ctx, h.nodeTimeout)
-				defer cancel()
-
-				slaveCli := client.NewSlaveClient(node.APIURL, node.APIKey)
-				start := time.Now()
-				health, hErr := slaveCli.CheckHealth(pingCtx)
-				latency = time.Since(start).Milliseconds()
-				isOnline = hErr == nil && health != nil && health.Status == "ok"
-				if !isOnline {
-					latency = 0
-				}
-			}
-
 			res[idx] = models.NodeWithStatus{
 				Node:          node,
+				APIStatus:     h.apiStatus(node),
 				Online:        isOnline,
 				LatencyMs:     latency,
 				ServerStatus:  status,
@@ -969,6 +1079,7 @@ func (h *HealthChecker) GetNodeDetail(ctx context.Context, id int64) (*models.No
 	return &models.NodeDetailResponse{
 		NodeWithStatus: models.NodeWithStatus{
 			Node:          *node,
+			APIStatus:     h.apiStatus(*node),
 			Online:        isOnline,
 			LatencyMs:     latency,
 			ServerStatus:  status,
@@ -1023,9 +1134,6 @@ func (h *HealthChecker) DiagnoseNode(ctx context.Context, id int64) (*models.Nod
 		}
 	} else if node.IsBlocked {
 		errMsg := "нет ответа по прямому маршруту из РФ"
-		if hErr != nil {
-			errMsg = hErr.Error()
-		}
 		status = models.StatusDetail{
 			State:     "blocked",
 			CheckedAt: time.Now().UTC(),
@@ -1033,15 +1141,18 @@ func (h *HealthChecker) DiagnoseNode(ctx context.Context, id int64) (*models.Nod
 		}
 	} else {
 		errMsg := "Сервер не отвечает на запросы Slave API"
-		if hErr != nil {
-			errMsg = hErr.Error()
-		}
 		status = models.StatusDetail{
 			State:     "red",
 			CheckedAt: time.Now().UTC(),
 			Reason:    errMsg,
 		}
 	}
+	h.mu.Lock()
+	h.nodeStates[node.ID] = isOnline
+	h.nodeLatencies[node.ID] = latency
+	h.serverStatuses[node.ID] = status
+	h.apiStatuses[node.ID] = makeAPIStatus(node.IsBlocked, isOnline, health, hErr)
+	h.mu.Unlock()
 
 	var stats *models.StatsSummaryResponse
 	var egress *models.EgressStatusResponse
@@ -1083,9 +1194,6 @@ func (h *HealthChecker) DiagnoseNode(ctx context.Context, id int64) (*models.Nod
 	}
 
 	h.mu.Lock()
-	h.nodeStates[node.ID] = isOnline
-	h.nodeLatencies[node.ID] = latency
-	h.serverStatuses[node.ID] = status
 	if len(localProbes) > 0 {
 		h.networkProbes[node.ID] = localProbes
 	}
@@ -1102,6 +1210,7 @@ func (h *HealthChecker) DiagnoseNode(ctx context.Context, id int64) (*models.Nod
 	return &models.NodeDetailResponse{
 		NodeWithStatus: models.NodeWithStatus{
 			Node:          *node,
+			APIStatus:     h.apiStatus(*node),
 			Online:        isOnline,
 			LatencyMs:     latency,
 			ServerStatus:  status,
@@ -1214,6 +1323,7 @@ func (h *HealthChecker) BlockNode(ctx context.Context, id int64, reason string) 
 		CheckedAt: time.Now().UTC(),
 		Reason:    reason,
 	}
+	h.apiStatuses[id] = models.SlaveAPIStatus{State: "blocked", CheckedAt: time.Now().UTC()}
 	h.mu.Unlock()
 
 	// Auto-publish incident announcement (anti-spam: check if already active)
@@ -1232,7 +1342,7 @@ func (h *HealthChecker) BlockNode(ctx context.Context, id int64, reason string) 
 		h.logActivity(models.CategorySystem, "node_blocked", fmt.Sprintf("Узел «%s» (#%d) переведен в статус «Заблокирован»: %s", node.Name, node.ID, reason))
 	}
 	if h.bot != nil && h.bot.IsEnabled() {
-		h.bot.NotifyNodeBlocked(*node, reason)
+		h.enqueueAlert(fmt.Sprintf("block:%d", node.ID), func() { h.bot.NotifyNodeBlocked(*node, reason) })
 	}
 
 	return nil
@@ -1257,6 +1367,7 @@ func (h *HealthChecker) UnblockNode(ctx context.Context, id int64, latencyMs int
 		CheckedAt: time.Now().UTC(),
 		Reason:    fmt.Sprintf("Связь восстановлена, отклик API %d ms", latencyMs),
 	}
+	delete(h.apiStatuses, id)
 	h.mu.Unlock()
 
 	// Auto-remove incident announcement for this node
@@ -1266,7 +1377,7 @@ func (h *HealthChecker) UnblockNode(ctx context.Context, id int64, latencyMs int
 		h.logActivity(models.CategorySystem, "node_unblocked", fmt.Sprintf("Снята блокировка узла «%s» (#%d). Сервер возвращен в штатный мониторинг", node.Name, node.ID))
 	}
 	if h.bot != nil && h.bot.IsEnabled() {
-		h.bot.NotifyNodeUnblocked(*node, latencyMs)
+		h.enqueueAlert(fmt.Sprintf("block:%d", node.ID), func() { h.bot.NotifyNodeUnblocked(*node, latencyMs) })
 	}
 
 	return nil
@@ -1297,9 +1408,6 @@ func (h *HealthChecker) CheckNodeUnblockNow(ctx context.Context, id int64) (*mod
 
 	_ = h.storage.UpdateNodeUnblockCheckTime(ctx, id)
 	errMsg := "нет отклика по прямому маршруту из РФ"
-	if hErr != nil {
-		errMsg = hErr.Error()
-	}
 	return &models.CheckUnblockResponse{
 		Unblocked: false,
 		Message:   fmt.Sprintf("Узел «%s» по-прежнему недоступен: %s", node.Name, errMsg),

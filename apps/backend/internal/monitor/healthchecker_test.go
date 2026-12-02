@@ -69,30 +69,34 @@ func TestHealthCheckerTransitions(t *testing.T) {
 	})
 
 	checker := monitor.NewHealthChecker(monitor.Config{
-		Storage:  store,
-		Bot:      bot,
-		Interval: 50 * time.Millisecond,
-		Timeout:  100 * time.Millisecond,
+		Storage:          store,
+		Bot:              bot,
+		Interval:         50 * time.Millisecond,
+		Timeout:          100 * time.Millisecond,
+		FailureThreshold: 1,
 	})
+	checker.Start(ctx)
+	defer checker.Stop()
 
-	// 1. Check all nodes while online
-	statuses, err := checker.CheckAllNodes(ctx)
-	if err != nil {
-		t.Fatalf("failed to check nodes: %v", err)
+	waitForOnline := func(wantOnline bool) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			statuses, err := checker.CheckAllNodes(ctx)
+			if err != nil {
+				t.Fatalf("failed to check nodes: %v", err)
+			}
+			if len(statuses) == 1 && statuses[0].Online == wantOnline && statuses[0].APIStatus.State != "unknown" {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("node did not reach online=%t before deadline", wantOnline)
 	}
-	if len(statuses) != 1 || !statuses[0].Online {
-		t.Fatalf("expected 1 online node, got %+v", statuses)
-	}
+	waitForOnline(true)
 
-	// 2. Set node offline
 	isNodeOnline.Store(false)
-	statusesAfter, err := checker.CheckAllNodes(ctx)
-	if err != nil {
-		t.Fatalf("failed to check nodes: %v", err)
-	}
-	if len(statusesAfter) != 1 || statusesAfter[0].Online {
-		t.Fatalf("expected 1 offline node, got %+v", statusesAfter)
-	}
+	waitForOnline(false)
 
 	_ = node
 }

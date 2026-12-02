@@ -1,0 +1,8 @@
+[Unit]
+Description=Restart Hysteria after its TLS certificate changes
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/avari-keys/hysteria-certificate.env
+ExecStart=/usr/local/libexec/avari-hysteria-cert-reload
+TimeoutStartSec=45

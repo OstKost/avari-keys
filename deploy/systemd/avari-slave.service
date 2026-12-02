@@ -7,11 +7,17 @@ Type=simple
 User=root
 WorkingDirectory=/opt/avari-keys
 Environment="SLAVE_PORT=8081"
+Environment="SLAVE_HOST=127.0.0.1"
 # Задайте ваш токен или оставьте пустым для автогенерации в лог:
 # Environment="SLAVE_API_KEY=your_slave_secret_token_here"
 Environment="AWG_SCRIPT_PATH=/root/awg/manage_amneziawg.sh"
 Environment="AWG_CONFIGS_DIR=/root/awg"
 Environment="FIREWALL_STATE_PATH=/etc/avari-keys/firewall-state.json"
+# Avari Server Gate API stays loopback-only; token is root-owned on the same node.
+Environment="MIERU_ADMIN_URL=http://127.0.0.1:9081/v1"
+Environment="MIERU_TOKEN_PATH=/etc/avari-server-gate/token"
+Environment="AVARI_UPDATE_STATE_PATH=/etc/avari-keys/update-mode.json"
+Environment="AVARI_UPDATE_BINARY_PATH=/usr/local/bin/avari-slave"
 ExecStartPre=/bin/mkdir -p /etc/avari-keys
 ExecStart=/usr/local/bin/avari-slave
 Restart=always

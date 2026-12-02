@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -20,6 +21,11 @@ type HysteriaUser struct {
 	Name      string    `json:"name"`
 	Password  string    `json:"password"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+var hysteriaServiceIsActive = func() bool {
+	out, err := exec.Command("systemctl", "is-active", "hysteria-server").Output()
+	return err == nil && strings.TrimSpace(string(out)) == "active"
 }
 
 // Store manages persistence of Hysteria users and HTTP auth validation.
@@ -67,20 +73,7 @@ func (s *Store) Server() string {
 
 // CheckServiceRunning checks if the Hysteria daemon is running on localhost.
 func (s *Store) CheckServiceRunning() bool {
-	// 1. Check if hysteria config exists
-	if _, err := os.Stat("/etc/hysteria/config.yaml"); os.IsNotExist(err) {
-		// If custom users file exists and no system config, consider ready if store loaded
-		return true
-	}
-
-	// 2. Try fast check of systemd service status if systemctl is available
-	if data, err := os.ReadFile("/sys/fs/cgroup/systemd/system.slice/hysteria-server.service/cgroup.procs"); err == nil && len(data) > 0 {
-		return true
-	}
-
-	// Fallback: check if process is running via /proc or if port is accessible
-	// On Linux, checking /etc/hysteria/config.yaml is sufficient indicator when enabled
-	return true
+	return hysteriaServiceIsActive()
 }
 
 func (s *Store) load() error {

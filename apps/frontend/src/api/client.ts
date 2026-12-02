@@ -23,6 +23,8 @@ import {
   TelegramProxyInfo,
   ProtocolType,
   TelegramMiniAppAuthResponse,
+  UpdateMode,
+  UpdateModeResponse,
   TrafficPolicyMode,
   TrafficPolicyView,
   TrafficPolicyFanoutResponse,
@@ -760,6 +762,19 @@ const realApi = {
       headers: getAuthHeaders(),
     });
     return handleResponse<{ success: boolean; message: string }>(res);
+  },
+
+  async getUpdateMode(): Promise<UpdateModeResponse> {
+    const res = await fetch(`${API_BASE}/admin/update-mode`, { headers: getAuthHeaders() });
+    return handleResponse<UpdateModeResponse>(res);
+  },
+  async updateUpdateMode(mode: UpdateMode): Promise<UpdateModeResponse> {
+    const res = await fetch(`${API_BASE}/admin/update-mode`, { method: 'PUT', headers: getAuthHeaders(), body: JSON.stringify({ mode }) });
+    return handleResponse<UpdateModeResponse>(res);
+  },
+  async resetTorrentBlocklist(): Promise<TorrentBlocklistEntry[]> {
+    const res = await fetch(`${API_BASE}/admin/torrent-blocklist/reset`, { method: 'POST', headers: getAuthHeaders() });
+    return handleResponse<TorrentBlocklistEntry[]>(res);
   },
 
   // Traffic Policy

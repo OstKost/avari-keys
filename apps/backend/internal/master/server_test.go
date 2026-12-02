@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -28,8 +29,28 @@ import (
 
 func setupTestEnvironment(t *testing.T) (*master.Server, *httptest.Server, *storage.Storage, func()) {
 	t.Helper()
-	t.Setenv("HYSTERIA_SERVER", "vpn.example.test")
+	return setupTestEnvironmentWithHysteria(t, "vpn.example.test", 443)
+}
+
+func setupTestEnvironmentWithHysteria(t *testing.T, hysteriaServer string, hysteriaPort int) (*master.Server, *httptest.Server, *storage.Storage, func()) {
+	t.Helper()
+	return setupTestEnvironmentWithHysteriaAndSlaveAddr(t, hysteriaServer, hysteriaPort, "")
+}
+
+func setupTestEnvironmentWithHysteriaAndSlaveAddr(t *testing.T, hysteriaServer string, hysteriaPort int, slaveListenAddr string) (*master.Server, *httptest.Server, *storage.Storage, func()) {
+	t.Helper()
+	t.Setenv("HYSTERIA_SERVER", hysteriaServer)
+	t.Setenv("HYSTERIA_PORT", fmt.Sprint(hysteriaPort))
 	t.Setenv("HYSTERIA_USERS_PATH", filepath.Join(t.TempDir(), "hysteria.json"))
+	adminAPI := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if (r.Method == http.MethodPost && r.URL.Path == "/v1/users") || (r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/users/")) {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	t.Setenv("MIERU_ADMIN_URL", adminAPI.URL+"/v1")
+	t.Setenv("MIERU_USERS_PATH", filepath.Join(t.TempDir(), "mieru.json"))
 	tmpDir, err := os.MkdirTemp("", "avari-master-test-*")
 	if err != nil {
 		t.Fatalf("failed to create temp dir: %v", err)
@@ -52,7 +73,15 @@ func setupTestEnvironment(t *testing.T) (*master.Server, *httptest.Server, *stor
 		Port:     "8081",
 		Firewall: firewall.NewManagerWithResolver(firewallTestExec{}, firewallTestResolve),
 	}, mockRunner)
-	slaveHttpSrv := httptest.NewServer(slaveSrv.Handler())
+	slaveHttpSrv := httptest.NewUnstartedServer(slaveSrv.Handler())
+	if slaveListenAddr != "" {
+		listener, err := net.Listen("tcp", slaveListenAddr)
+		if err != nil {
+			t.Fatalf("bind test Slave at %s for the standard Hysteria auth hook: %v", slaveListenAddr, err)
+		}
+		slaveHttpSrv.Listener = listener
+	}
+	slaveHttpSrv.Start()
 
 	// Add mock slave node to DB (with Hysteria 2 and Mieru enabled)
 	_, err = store.CreateNode(context.Background(), "Mock Cascade Node", "cascade", "NLD", "https://aeza.net", slaveHttpSrv.URL, slaveToken, true, false, true, true)
@@ -68,6 +97,7 @@ func setupTestEnvironment(t *testing.T) (*master.Server, *httptest.Server, *stor
 
 	cleanup := func() {
 		slaveHttpSrv.Close()
+		adminAPI.Close()
 		_ = store.Close()
 		_ = os.RemoveAll(tmpDir)
 	}
@@ -2404,6 +2434,3 @@ func TestAdminNodePortProfileFlow(t *testing.T) {
 		t.Fatalf("list node data mismatch: %+v", found)
 	}
 }
-
-
-

@@ -128,6 +128,11 @@ func TestTelegramBotSendMessageAndAlerts(t *testing.T) {
 		Recommendation:  "systemctl restart awg-quick@awg1",
 	}
 	bot.NotifyCascadeEgressFrozen(node, targetActive, true)
+	bot.NotifyCascadeEgressFrozen(node, models.EgressTarget{Interface: "awg3"}, false)
+	if msg := fmt.Sprintf("%v", sentMessages[len(sentMessages)-1]["text"]); !strings.Contains(msg, "ещё не установлен") {
+		t.Fatalf("unexpected zero-handshake alert: %s", msg)
+	}
+	sentMessages = sentMessages[:len(sentMessages)-1]
 
 	// 5. Test Cascade Egress Recovered Notification (Standby gateway)
 	targetBackup := models.EgressTarget{

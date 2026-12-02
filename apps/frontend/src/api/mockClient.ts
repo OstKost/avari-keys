@@ -25,6 +25,8 @@ import {
   TelegramProxyInfo,
   ProtocolType,
   TelegramMiniAppAuthResponse,
+  UpdateMode,
+  UpdateModeResponse,
   TrafficPolicyMode,
   TrafficPolicyView,
   TrafficPolicyFanoutResponse,
@@ -1041,6 +1043,7 @@ bandwidth:
     return mockNodes.map((n) => ({
       ...n,
       latency_ms: n.online ? Math.floor(20 + Math.random() * 25) : undefined,
+      api_status: n.api_status || { state: n.is_blocked ? 'blocked' : n.online ? 'available' : 'unavailable', checked_at: new Date().toISOString() },
       server_status: n.server_status || {
         state: n.is_blocked ? 'blocked' : n.online ? 'green' : 'red',
         checked_at: new Date().toISOString(),
@@ -1139,6 +1142,7 @@ bandwidth:
     return {
       ...node,
       latency_ms: node.online ? Math.floor(22 + Math.random() * 15) : undefined,
+      api_status: node.api_status || { state: node.is_blocked ? 'blocked' : node.online ? 'available' : 'unavailable', checked_at: new Date().toISOString() },
       server_status: node.server_status || {
         state: node.online ? 'green' : 'red',
         checked_at: new Date().toISOString(),
@@ -2035,6 +2039,13 @@ bandwidth:
     return { success: true, message: 'Новость успешно удалена' };
   },
 
+  async getUpdateMode(): Promise<UpdateModeResponse> { return { mode: mockUpdateMode, applied_nodes: 0, failed_nodes: 0 }; },
+  async updateUpdateMode(mode: UpdateMode): Promise<UpdateModeResponse> { mockUpdateMode = mode; return { mode, applied_nodes: 1, failed_nodes: 0 }; },
+  async resetTorrentBlocklist(): Promise<TorrentBlocklistEntry[]> {
+    mockTorrentBlocklist = defaultMockTorrentDomains.map((domain, i) => ({ id: i + 1, domain, added_by: 'system', created_at: new Date().toISOString() }));
+    return [...mockTorrentBlocklist];
+  },
+
   async getTrafficPolicy(): Promise<TrafficPolicyView> {
     await new Promise((resolve) => setTimeout(resolve, 150));
     return {
@@ -2205,12 +2216,15 @@ const mockBillingRecords: BillingRecord[] = [
 
 const mockSnoozeMap: Record<number, string> = {};
 
+let mockUpdateMode: UpdateMode = 'off';
+const defaultMockTorrentDomains = ['openbittorrent.com', 'tracker.opentrackr.org', 'thetracker.org', 'tracker.leechers-paradise.org', 'router.bittorrent.com', 'router.utorrent.com', 'dht.transmissionbt.com', 'dht.libtorrent.org'];
 let mockTrafficPolicyMode: TrafficPolicyMode = 'off';
 
 let mockTorrentBlocklist: TorrentBlocklistEntry[] = [
   { id: 1, domain: 'openbittorrent.com', added_by: 'system', created_at: new Date().toISOString() },
   { id: 2, domain: 'tracker.opentrackr.org', added_by: 'system', created_at: new Date().toISOString() },
   { id: 3, domain: 'thetracker.org', added_by: 'system', created_at: new Date().toISOString() },
+  { id: 8, domain: 'tracker.leechers-paradise.org', added_by: 'system', created_at: new Date().toISOString() },
   { id: 4, domain: 'router.bittorrent.com', added_by: 'system', created_at: new Date().toISOString() },
   { id: 5, domain: 'router.utorrent.com', added_by: 'system', created_at: new Date().toISOString() },
   { id: 6, domain: 'dht.transmissionbt.com', added_by: 'system', created_at: new Date().toISOString() },

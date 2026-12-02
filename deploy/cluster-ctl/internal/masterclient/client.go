@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -89,8 +88,7 @@ func (c *Client) Login(ctx context.Context, username, password string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		respBytes, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("login failed with status %d: %s", resp.StatusCode, string(respBytes))
+		return fmt.Errorf("login failed with status %d", resp.StatusCode)
 	}
 
 	var res struct {
@@ -130,17 +128,20 @@ func (c *Client) ListNodes(ctx context.Context) ([]map[string]interface{}, error
 	return nodes, nil
 }
 
-// RegisterNode adds a newly bootstrapped slave node into Master's database
-func (c *Client) RegisterNode(ctx context.Context, payload RegisterNodePayload) error {
+// RegisterNode uses the atomic Master bootstrap endpoint and never falls back to unsafe POST.
+func (c *Client) RegisterNode(ctx context.Context, payload RegisterNodePayload) (int64, error) {
+	if strings.TrimSpace(payload.Name) == "" || strings.TrimSpace(payload.APIURL) == "" {
+		return 0, fmt.Errorf("node name and API URL are required")
+	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
-	url := c.BaseURL + "/api/v1/admin/nodes"
-	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
+	url := c.BaseURL + "/api/v1/admin/nodes/bootstrap"
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, url, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	req.Header.Set("Content-Type", "application/json")
@@ -150,14 +151,19 @@ func (c *Client) RegisterNode(ctx context.Context, payload RegisterNodePayload) 
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to register node with master: %w", err)
+		return 0, fmt.Errorf("failed to register node with master: %w", err)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		respBytes, _ := io.ReadAll(resp.Body)
-		return fmt.Errorf("master returned error %d: %s", resp.StatusCode, string(respBytes))
+		return 0, fmt.Errorf("master returned error %d", resp.StatusCode)
 	}
 
-	return nil
+	var result struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.ID <= 0 {
+		return 0, fmt.Errorf("master returned invalid node ID")
+	}
+	return result.ID, nil
 }

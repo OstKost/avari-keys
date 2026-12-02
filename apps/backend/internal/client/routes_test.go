@@ -4,8 +4,34 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 )
+
+func TestCreateClientDoesNotRetryAfterAmbiguousDisconnect(t *testing.T) {
+	var primaryCalls, backupCalls atomic.Int32
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		primaryCalls.Add(1)
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			return
+		}
+		_ = conn.Close()
+	}))
+	defer primary.Close()
+	backup := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		backupCalls.Add(1)
+	}))
+	defer backup.Close()
+	c := NewSlaveClient(primary.URL, "test-key")
+	c.backup = &SlaveClient{baseURL: backup.URL, apiKey: "test-key", httpClient: backup.Client()}
+	if _, err := c.CreateClient(context.Background(), "test-client", false); err == nil {
+		t.Fatal("expected disconnect error")
+	}
+	if primaryCalls.Load() != 1 || backupCalls.Load() != 0 {
+		t.Fatalf("unexpected calls: primary=%d backup=%d", primaryCalls.Load(), backupCalls.Load())
+	}
+}
 
 func TestHealthUsesBackupOnlyOnTransportFailure(t *testing.T) {
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -31,6 +57,20 @@ func TestHealthUsesBackupOnlyOnTransportFailure(t *testing.T) {
 	}
 }
 
+func TestHealthDoesNotMaskTLSFailureWithBackup(t *testing.T) {
+	primary := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer primary.Close()
+	var calls atomic.Int32
+	backup := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1); _, _ = w.Write([]byte(`{"status":"ok"}`)) }))
+	defer backup.Close()
+	c := NewSlaveClient(primary.URL, "key")
+	c.backup = &SlaveClient{baseURL: backup.URL, apiKey: "key", httpClient: backup.Client()}
+	_, err := c.CheckHealth(context.Background())
+	if HealthFailureCategory(err) != "tls" || calls.Load() != 0 {
+		t.Fatalf("TLS failure must be visible and not retried: %v, backup calls %d", err, calls.Load())
+	}
+}
+
 func TestConfigureSlaveRoutesRejectsPlainHTTPBackup(t *testing.T) {
 	err := ConfigureSlaveRoutes(`{"http://primary.example":{"backup_url":"http://backup.example"}}`)
 	if err == nil {
@@ -38,7 +78,7 @@ func TestConfigureSlaveRoutesRejectsPlainHTTPBackup(t *testing.T) {
 	}
 }
 
-func TestCreateClientUsesBackupOnlyOnTransportFailure(t *testing.T) {
+func TestCreateClientDoesNotRetryOnTransportFailure(t *testing.T) {
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":"client already exists"}`))
@@ -61,15 +101,14 @@ func TestCreateClientUsesBackupOnlyOnTransportFailure(t *testing.T) {
 		t.Fatal("HTTP application error must not trigger fallback")
 	}
 
-	// 2. Primary closed (transport failure) - MUST fallback to backup
+	// A transport failure may happen after the primary applied the request.
 	primary.Close()
-	resp, err := c.CreateClient(context.Background(), "test-client", false)
-	if err != nil || resp == nil || resp.Name != "test-client" {
-		t.Fatalf("expected successful creation via backup: resp=%+v err=%v", resp, err)
+	if resp, err := c.CreateClient(context.Background(), "test-client", false); err == nil || resp != nil {
+		t.Fatalf("creation must not be retried: resp=%+v err=%v", resp, err)
 	}
 }
 
-func TestOperationsUseBackupOnTransportFailure(t *testing.T) {
+func TestReadUsesBackupButMutationsDoNot(t *testing.T) {
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	}))
@@ -108,11 +147,11 @@ func TestOperationsUseBackupOnTransportFailure(t *testing.T) {
 		t.Fatalf("GetClient failed via backup: resp=%+v err=%v", resp, err)
 	}
 
-	if err := c.DeleteClient(context.Background(), "c1"); err != nil || !deleteCalled {
-		t.Fatalf("DeleteClient failed via backup: err=%v", err)
+	if err := c.DeleteClient(context.Background(), "c1"); err == nil || deleteCalled {
+		t.Fatalf("DeleteClient must not retry: err=%v", err)
 	}
 
-	if err := c.Restart(context.Background()); err != nil || !restartCalled {
-		t.Fatalf("Restart failed via backup: err=%v", err)
+	if err := c.Restart(context.Background()); err == nil || restartCalled {
+		t.Fatalf("Restart must not retry: err=%v", err)
 	}
 }

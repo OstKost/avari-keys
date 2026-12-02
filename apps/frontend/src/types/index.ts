@@ -68,6 +68,11 @@ export interface AdminNode {
   unblock_check_at?: string;
   created_at: string;
   server_status?: NodeStatus;
+  api_status?: {
+    state: 'available' | 'backup' | 'unavailable' | 'unknown' | 'blocked';
+    category?: 'tls' | 'authorization' | 'timeout' | 'network' | 'http' | 'invalid_response';
+    checked_at?: string;
+  };
   network_status?: NodeStatus;
   network_probes?: NetworkProbe[];
 }
@@ -524,3 +529,6 @@ declare global {
     };
   }
 }
+
+export type UpdateMode = 'off' | 'notify' | 'auto';
+export interface UpdateModeResponse { mode: UpdateMode; applied_nodes: number; failed_nodes: number; errors?: string[] }

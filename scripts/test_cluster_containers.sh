@@ -1,149 +1,95 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# ==============================================================================
-# Isolated Multi-Container Test Suite for Avari Keys Cluster Orchestrator
-# Tests Master Control Plane, Slave Node, and avari-cluster-ctl in Docker
-# ==============================================================================
-
+# Bounded Docker smoke only. This does NOT run cluster-ctl --node-add,
+# Ubuntu/systemd, SSH known_hosts, protocol provisioning, or public TLS.
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_ROOT"
+command -v docker >/dev/null 2>&1 || { echo "Docker required" >&2; exit 1; }
+docker info >/dev/null
 
-echo "=========================================================="
-echo "🚀 Avari Keys: Multi-Container Cluster Integration Test"
-echo "=========================================================="
-
-# 1. Verify Docker is available
-if ! command -v docker >/dev/null 2>&1; then
-    echo "❌ Error: Docker is required but not installed or running."
-    exit 1
-fi
-
-TEST_ID="test-$RANDOM"
-NET_NAME="avari-net-${TEST_ID}"
-MASTER_CONTAINER="master-${TEST_ID}"
-SLAVE_CONTAINER="slave-${TEST_ID}"
-OUT_DIR="/tmp/avari-cluster-test-${TEST_ID}"
-mkdir -p "$OUT_DIR"
-
+TEST_ID="$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')"
+NET="avari-smoke-$TEST_ID"
+MASTER="master-$TEST_ID"
+SLAVE="slave-$TEST_ID"
+PROXY="proxy-$TEST_ID"
+OUT="$(mktemp -d "${TMPDIR:-/tmp}/avari-smoke.XXXXXX")"
+ADMIN_PASS="smoke-$TEST_ID"
+ADMIN_TOKEN=""
 cleanup() {
-    echo ""
-    echo "🧹 Cleaning up test containers and network..."
-    docker rm -f "$MASTER_CONTAINER" "$SLAVE_CONTAINER" >/dev/null 2>&1 || true
-    docker network rm "$NET_NAME" >/dev/null 2>&1 || true
-    rm -rf "$OUT_DIR"
-    echo "✓ Teardown complete."
+  docker rm -f "$MASTER" "$SLAVE" "$PROXY" >/dev/null 2>&1 || true
+  docker network rm "$NET" >/dev/null 2>&1 || true
+  rm -rf "$OUT"
 }
 trap cleanup EXIT INT TERM
 
-# 2. Compile static Linux binaries for current architecture
-TARGET_ARCH=$(uname -m)
-GOARCH="amd64"
-if [ "$TARGET_ARCH" = "arm64" ] || [ "$TARGET_ARCH" = "aarch64" ]; then
-    GOARCH="arm64"
-fi
+case "$(uname -m)" in arm64|aarch64) GOARCH=arm64;; *) GOARCH=amd64;; esac
+echo "SMOKE SCOPE: local Linux containers; no published artifacts claimed."
+echo "NOT COVERED: full Ubuntu provisioning, systemd units, SSH/known_hosts, protocol daemons, public HTTPS/TLS."
+(cd apps/backend && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -o "$OUT/master" ./cmd/master)
+(cd apps/backend && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -o "$OUT/slave" ./cmd/slave)
+docker network create "$NET" >/dev/null
+docker run -d --name "$MASTER" --network "$NET" \
+  -v "$OUT/master:/usr/local/bin/master:ro" -e MASTER_PORT=8080 \
+  -e ADMIN_USER=Forve -e ADMIN_PASSWORD="$ADMIN_PASS" \
+  -e DB_PATH=/tmp/master.db -e JWT_SECRET="smoke-jwt-$TEST_ID" \
+  alpine:3.20 /bin/sh -c 'exec /usr/local/bin/master' >/dev/null
+docker run -d --name "$SLAVE" --network "$NET" \
+  -v "$OUT/slave:/usr/local/bin/slave:ro" -e SLAVE_HOST=127.0.0.1 -e SLAVE_PORT=8081 \
+  alpine:3.20 /bin/sh -c 'exec /usr/local/bin/slave' >/dev/null
 
-echo "==> Building Linux static binaries (GOOS=linux GOARCH=${GOARCH} CGO_ENABLED=0)..."
-(cd apps/backend && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -ldflags="-s -w" -o "$OUT_DIR/avari-master" ./cmd/master)
-(cd apps/backend && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -ldflags="-s -w" -o "$OUT_DIR/avari-slave" ./cmd/slave)
-(cd deploy/cluster-ctl && CGO_ENABLED=0 GOOS=linux GOARCH="$GOARCH" go build -ldflags="-s -w" -o "$OUT_DIR/avari-cluster-ctl" ./cmd/main.go)
-
-chmod +x "$OUT_DIR/avari-master" "$OUT_DIR/avari-slave" "$OUT_DIR/avari-cluster-ctl"
-echo "✓ Binaries compiled successfully."
-
-# 3. Create isolated Docker network
-echo "==> Creating isolated network: $NET_NAME..."
-docker network create "$NET_NAME" >/dev/null
-
-# 4. Start Master Container
-echo "==> Starting Master Control Plane container: $MASTER_CONTAINER..."
-docker run -d \
-    --name "$MASTER_CONTAINER" \
-    --network "$NET_NAME" \
-    -v "$OUT_DIR/avari-master:/usr/local/bin/avari-master:ro" \
-    -e MASTER_PORT=8080 \
-    -e ADMIN_USER=Forve \
-    -e ADMIN_PASSWORD=admin \
-    -e DB_PATH=/tmp/master.db \
-    alpine:3.20 \
-    /bin/sh -c "/usr/local/bin/avari-master" >/dev/null
-
-# Wait for Master healthcheck
-echo "==> Waiting for Master API health at http://$MASTER_CONTAINER:8080/health..."
-READY=0
-for i in $(seq 1 30); do
-    if docker run --rm --network "$NET_NAME" alpine:3.20 /bin/sh -c "wget -q -O- http://${MASTER_CONTAINER}:8080/health" >/dev/null 2>&1; then
-        READY=1
-        break
-    fi
-    sleep 0.5
+echo "CHECK Master /health"
+ready=0
+for _ in $(seq 1 40); do
+  if docker run --rm --network "$NET" alpine:3.20 wget -q -O- "http://$MASTER:8080/health" >/dev/null 2>&1; then ready=1; break; fi
+  sleep .5
 done
+[[ "$ready" == 1 ]] || { docker logs "$MASTER"; exit 1; }
+echo "PASS Master health (container network)"
 
-if [ "$READY" -ne 1 ]; then
-    echo "❌ Master container failed to respond to health check. Logs:"
-    docker logs "$MASTER_CONTAINER"
-    exit 1
+echo "CHECK Slave loopback bind and local /health"
+slave_ready=0
+for _ in $(seq 1 40); do
+  if docker exec "$SLAVE" wget -q -O- http://127.0.0.1:8081/health >/dev/null 2>&1; then slave_ready=1; break; fi
+  sleep .5
+done
+[[ "$slave_ready" == 1 ]] || { docker logs "$SLAVE"; exit 1; }
+if docker exec "$SLAVE" sh -c 'grep -q "0.0.0.0:1F91\|00000000:1F91" /proc/net/tcp /proc/net/tcp6'; then
+  echo "FAIL Slave has wildcard TCP/8081 listener" >&2; exit 1
 fi
-echo "✓ Master API is healthy and accepting connections."
+echo "PASS Slave loopback /health; wildcard bind absent (proc net inspection)"
 
-# 5. Start Slave Container
-echo "==> Starting Slave Node container: $SLAVE_CONTAINER..."
-docker run -d \
-    --name "$SLAVE_CONTAINER" \
-    --network "$NET_NAME" \
-    -v "$OUT_DIR/avari-cluster-ctl:/usr/local/bin/avari-cluster-ctl:ro" \
-    alpine:3.20 \
-    /bin/sh -c "tail -f /dev/null" >/dev/null
-
-# 6. Test Case 1: Pre-flight Audit inside Slave Container
-echo "==> [TEST 1] Executing avari-cluster-ctl --check --json inside $SLAVE_CONTAINER..."
-AUDIT_JSON=$(docker exec "$SLAVE_CONTAINER" /usr/local/bin/avari-cluster-ctl --check --json)
-echo "$AUDIT_JSON" | grep -q "overall_status"
-echo "✓ Test 1 Passed: Pre-flight audit executed in container, returned valid JSON."
-
-# 7. Test Case 2: Injected Collision Detection
-echo "==> [TEST 2] Injecting port collision (nc listening on 443/udp)..."
-docker exec -d "$SLAVE_CONTAINER" /bin/sh -c "nc -u -l -p 443" || true
-sleep 1
-COLLISION_JSON=$(docker exec "$SLAVE_CONTAINER" /usr/local/bin/avari-cluster-ctl --check --json || true)
-echo "$COLLISION_JSON" | grep -q "443"
-echo "✓ Test 2 Passed: Collision detector successfully detected occupied port 443 in container."
-
-# 8. Test Case 3: Zero-Friction Slave Node Registration into Master
-echo "==> [TEST 3] Bootstrapping and registering node 's1-docker-node' into Master..."
-docker exec "$SLAVE_CONTAINER" /usr/local/bin/avari-cluster-ctl \
-    --node-add \
-    --node-name "s1-docker-node" \
-    --host "localhost" \
-    --country "DEU" \
-    --protocols "awg,hysteria2,mieru,vless" \
-    --port-profile "stealth_quic" \
-    --master-url "http://${MASTER_CONTAINER}:8080" \
-    --master-user "Forve" \
-    --master-password "admin"
-
-# 9. Verify Registration in Master API
-echo "==> Verifying Master API has registered 's1-docker-node'..."
-TOKEN=$(docker run --rm --network "$NET_NAME" alpine:3.20 /bin/sh -c \
-    "wget -q -O- --post-data='{\"username\":\"Forve\",\"password\":\"admin\"}' --header='Content-Type: application/json' http://${MASTER_CONTAINER}:8080/api/v1/auth/login" | \
-    sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-
-if [ -z "$TOKEN" ]; then
-    echo "❌ Failed to retrieve admin token from Master API"
-    exit 1
-fi
-
-NODES_LIST=$(docker run --rm --network "$NET_NAME" alpine:3.20 /bin/sh -c \
-    "wget -q -O- --header='Authorization: Bearer $TOKEN' http://${MASTER_CONTAINER}:8080/api/v1/admin/nodes")
-
-if echo "$NODES_LIST" | grep -q "s1-docker-node"; then
-    echo "✓ Test 3 Passed: Node 's1-docker-node' is present in Master database and API!"
+# Optional local Caddy reverse proxy smoke. It uses HTTP only and is not TLS.
+if docker run -d --name "$PROXY" --network "container:$SLAVE" \
+  caddy:2-alpine caddy reverse-proxy --from :8080 --to 127.0.0.1:8081 >/dev/null 2>&1; then
+  proxy_ok=0
+  for _ in $(seq 1 20); do
+    if docker exec "$SLAVE" wget -q -O- http://127.0.0.1:8080/health >/dev/null 2>&1; then proxy_ok=1; break; fi
+    sleep .5
+  done
+  if [[ "$proxy_ok" == 1 ]]; then
+    echo "PASS Caddy HTTP reverse proxy /health from shared Slave network namespace (TLS not configured)"
+  else
+    echo "SKIP optional Caddy proxy: Caddy did not become reachable in shared Slave namespace"
+  fi
 else
-    echo "❌ Node 's1-docker-node' not found in Master nodes list: $NODES_LIST"
-    exit 1
+  echo "SKIP optional Caddy proxy: image/network publishing unavailable"
 fi
 
-echo ""
-echo "=========================================================="
-echo "🎉 ALL MULTI-CONTAINER INTEGRATION TESTS PASSED (100%)"
-echo "=========================================================="
+echo "CHECK two admin node bootstrap PUTs and stable identity"
+LOGIN="$(docker run --rm --network "$NET" -e SMOKE_PASS="$ADMIN_PASS" alpine:3.20 sh -c \
+  'wget -qO- --post-data="{\"username\":\"Forve\",\"password\":\"$SMOKE_PASS\"}" --header="Content-Type: application/json" "http://'$MASTER':8080/api/v1/auth/login"')"
+ADMIN_TOKEN="$(printf '%s' "$LOGIN" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+[[ -n "$ADMIN_TOKEN" ]] || { echo "FAIL admin login" >&2; exit 1; }
+BODY="{\"name\":\"smoke-$TEST_ID\",\"type\":\"direct\",\"country_code\":\"DEU\",\"api_url\":\"http://$SLAVE:8081\",\"api_key\":\"test-key-$TEST_ID\"}"
+for n in 1 2; do
+  code="$(docker run --rm --network "$NET" -e SMOKE_TOKEN="$ADMIN_TOKEN" -e SMOKE_BODY="$BODY" alpine:3.20 sh -c \
+    'apk add --no-cache curl >/dev/null && curl -sS -o /dev/null -w "%{http_code}" -X PUT -H "Authorization: Bearer $SMOKE_TOKEN" -H "Content-Type: application/json" --data "$SMOKE_BODY" "http://'"$MASTER"':8080/api/v1/admin/nodes/bootstrap"')"
+  [[ "$code" == 200 ]] || { echo "FAIL bootstrap PUT #$n HTTP $code" >&2; exit 1; }
+done
+NODES="$(docker run --rm --network "$NET" alpine:3.20 wget -qO- --header="Authorization: Bearer $ADMIN_TOKEN" "http://$MASTER:8080/api/v1/admin/nodes")"
+COUNT="$(printf '%s' "$NODES" | grep -o "smoke-$TEST_ID" | wc -l | tr -d ' ')"
+[[ "$COUNT" == 1 ]] || { echo "FAIL expected one registered node, found $COUNT" >&2; exit 1; }
+ID="$(printf '%s' "$NODES" | sed -n 's/.*"id":\([0-9][0-9]*\),"name":"smoke-'"$TEST_ID"'".*/\1/p')"
+echo "PASS two bootstrap PUTs; one node identity (id=${ID:-present})"
+echo "LIMIT: endpoint idempotency verified; --node-add provisioning and TLS certificate hook require separate Ubuntu/systemd test."

@@ -36,6 +36,9 @@ func TestCaddyQUICClash(t *testing.T) {
 	probeData := &probe.ProbeResult{
 		NodeID:    "test-caddy-clash",
 		CheckedAt: time.Now(),
+		Services: []probe.ServiceCheck{
+			{Name: "hysteria-server", Active: true, Status: "running"},
+		},
 		Ports: []probe.PortCheck{
 			{Port: 443, Protocol: "udp", InUse: true, ProcessName: "caddy"},
 		},
@@ -53,6 +56,27 @@ func TestCaddyQUICClash(t *testing.T) {
 	}
 	if !report.Issues[0].CanAutoFix {
 		t.Fatalf("expected can_auto_fix to be true")
+	}
+}
+
+func TestExpectedProtocolServicesMustBeRunning(t *testing.T) {
+	engine := NewEngine("slave", "stealth_quic", []string{"awg", "hysteria2", "mieru", "vless"})
+	probeData := &probe.ProbeResult{
+		NodeID: "clean-node-without-protocols",
+		Services: []probe.ServiceCheck{
+			{Name: "awg-quick@awg0", Status: "inactive"},
+			{Name: "hysteria-server", Status: "inactive"},
+			{Name: "mita", Status: "not_installed"},
+			{Name: "avari-vless", Status: "inactive"},
+		},
+	}
+
+	report := engine.Analyze(probeData)
+	if report.OverallStatus != "CRITICAL_COLLISIONS" {
+		t.Fatalf("expected CRITICAL_COLLISIONS status, got %s", report.OverallStatus)
+	}
+	if report.ErrorCount != 4 {
+		t.Fatalf("expected four protocol service errors, got %d", report.ErrorCount)
 	}
 }
 

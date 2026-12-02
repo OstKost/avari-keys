@@ -17,6 +17,7 @@ import (
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/retention"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/storage"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/telegram"
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/version"
 )
 
 const dashboardCacheTTL = 3 * time.Minute
@@ -52,6 +53,10 @@ type Server struct {
 	healthChecker   *monitor.HealthChecker
 	retentionWorker *retention.Worker
 	dashCache       dashboardCache
+	trafficMu       sync.Mutex
+	updateMu        sync.Mutex
+	trafficCancel   context.CancelFunc
+	trafficDone     chan struct{}
 	authLimiter     *IPRateLimiter
 	resetLimiter    *IPRateLimiter
 	miniAppLimiter  *IPRateLimiter
@@ -154,6 +159,7 @@ func NewServer(cfg Config, s *storage.Storage) *Server {
 
 // StartBackgroundWorkers launches Telegram bot polling, HealthChecker, and Retention Worker.
 func (s *Server) StartBackgroundWorkers(ctx context.Context) {
+	s.startTrafficSync(ctx)
 	if s.telegramBot != nil && s.telegramBot.IsEnabled() {
 		s.telegramBot.Start(ctx)
 	}
@@ -167,6 +173,11 @@ func (s *Server) StartBackgroundWorkers(ctx context.Context) {
 
 // StopBackgroundWorkers gracefully stops background workers.
 func (s *Server) StopBackgroundWorkers() {
+	if s.trafficCancel != nil {
+		s.trafficCancel()
+		<-s.trafficDone
+		s.trafficCancel = nil
+	}
 	if s.retentionWorker != nil {
 		s.retentionWorker.Stop()
 	}
@@ -270,6 +281,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.rateLimitMiddleware(s.authLimiter, s.handleLogin))
 	s.mux.HandleFunc("POST /api/v1/auth/reset-password", s.rateLimitMiddleware(s.resetLimiter, s.handleResetPasswordRequest))
 	s.mux.HandleFunc("POST /api/v1/auth/telegram-miniapp", s.rateLimitMiddleware(s.miniAppLimiter, s.handleTelegramMiniAppAuth))
+	s.mux.HandleFunc("POST /api/v1/update/notify", s.handleUpdateNotification)
 
 	// User Authenticated Routes
 	s.mux.HandleFunc("GET /api/v1/auth/me", auth.RequireAuth(s.handleMe))
@@ -295,6 +307,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/admin/nodes/{id}", auth.RequireAdmin(s.handleAdminGetNode))
 	s.mux.HandleFunc("POST /api/v1/admin/nodes/{id}/diagnose", auth.RequireAdmin(s.handleAdminDiagnoseNode))
 	s.mux.HandleFunc("POST /api/v1/admin/nodes", auth.RequireAdmin(s.handleAdminAddNode))
+	s.mux.HandleFunc("PUT /api/v1/admin/nodes/bootstrap", auth.RequireAdmin(s.handleAdminBootstrapNode))
 	s.mux.HandleFunc("PUT /api/v1/admin/nodes/{id}", auth.RequireAdmin(s.handleAdminUpdateNode))
 	s.mux.HandleFunc("DELETE /api/v1/admin/nodes/{id}", auth.RequireAdmin(s.handleAdminDeleteNode))
 	s.mux.HandleFunc("POST /api/v1/admin/nodes/{id}/restart", auth.RequireAdmin(s.handleAdminRestartNode))
@@ -313,9 +326,13 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/admin/logs", auth.RequireAdmin(s.handleAdminListAuditLogs))
 	s.mux.HandleFunc("POST /api/v1/admin/logs/cleanup", auth.RequireAdmin(s.handleAdminCleanupAuditLogs))
 
+	s.mux.HandleFunc("GET /api/v1/admin/update-mode", auth.RequireAdmin(s.handleGetUpdateMode))
+	s.mux.HandleFunc("PUT /api/v1/admin/update-mode", auth.RequireAdmin(s.handleSetUpdateMode))
+
 	// Torrent Traffic Policy Routes
 	s.mux.HandleFunc("GET /api/v1/admin/traffic-policy", auth.RequireAdmin(s.handleAdminGetTrafficPolicy))
 	s.mux.HandleFunc("PUT /api/v1/admin/traffic-policy", auth.RequireAdmin(s.handleAdminUpdateTrafficPolicy))
+	s.mux.HandleFunc("POST /api/v1/admin/torrent-blocklist/reset", auth.RequireAdmin(s.handleAdminResetTorrentBlocklist))
 	s.mux.HandleFunc("GET /api/v1/admin/torrent-blocklist", auth.RequireAdmin(s.handleAdminListTorrentBlocklist))
 	s.mux.HandleFunc("POST /api/v1/admin/torrent-blocklist", auth.RequireAdmin(s.handleAdminAddTorrentBlocklist))
 	s.mux.HandleFunc("DELETE /api/v1/admin/torrent-blocklist/{id}", auth.RequireAdmin(s.handleAdminDeleteTorrentBlocklist))
@@ -352,7 +369,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusOK, models.HealthResponse{
 		Status:  "ok",
 		Service: "avari-master",
-		Version: "v1.10.7",
+		Version: version.Version,
 	})
 }
 

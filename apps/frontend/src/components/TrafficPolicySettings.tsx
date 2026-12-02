@@ -64,6 +64,7 @@ export function TrafficPolicySettings() {
       toast.success('Домен добавлен в блок-лист');
     } catch (err: any) {
       toast.error(err.message || 'Ошибка добавления домена');
+      await load();
     }
   };
 
@@ -74,7 +75,15 @@ export function TrafficPolicySettings() {
       toast.success('Домен удален из блок-листа');
     } catch (err: any) {
       toast.error(err.message || 'Ошибка удаления домена');
+      await load();
     }
+  };
+
+  const handleReset = async () => {
+    if (!window.confirm('Восстановить стандартный список и удалить добавленные домены?')) return;
+    try { setSaving(true); setBlocklist(await api.resetTorrentBlocklist()); toast.success('Стандартный список восстановлен'); }
+    catch (err: any) { toast.error(err.message || 'Ошибка восстановления списка'); await load(); }
+    finally { setSaving(false); }
   };
 
   if (loading) {
@@ -127,6 +136,8 @@ export function TrafficPolicySettings() {
         })}
       </div>
 
+      <UpdateModeSettings />
+
       {/* Blocklist editor */}
       <div className="border-t border-[#1C3945] pt-5">
         <div className="flex items-center justify-between mb-3">
@@ -137,6 +148,8 @@ export function TrafficPolicySettings() {
             Домены резолвятся в IP и блокируются на нодах
           </span>
         </div>
+
+        <button type="button" disabled={saving} onClick={handleReset} className="text-xs text-[#D9B96E] mb-3 disabled:opacity-50">Восстановить стандартный список</button>
 
         <form onSubmit={handleAdd} className="flex gap-2 mb-3">
           <input
@@ -187,4 +200,17 @@ export function TrafficPolicySettings() {
       </div>
     </div>
   );
+}
+
+function UpdateModeSettings() {
+  const { toast } = useToast();
+  const [mode, setMode] = useState<import('../types').UpdateMode>('off');
+  const [busy, setBusy] = useState(true);
+  useEffect(() => { api.getUpdateMode().then((r) => setMode(r.mode)).catch((err) => toast.error(err.message || 'Ошибка загрузки режима обновлений')).finally(() => setBusy(false)); }, []);
+  const change = async (value: import('../types').UpdateMode) => {
+    try { setBusy(true); const r = await api.updateUpdateMode(value); setMode(r.mode); if (r.failed_nodes) toast.error(`Режим сохранён, но ${r.failed_nodes} нод не применили его: ${(r.errors || []).join('; ')}`); else toast.success(`Режим сохранён и применён к нодам: ${r.applied_nodes}`); }
+    catch (err: any) { toast.error(err.message || 'Ошибка сохранения режима'); try { setMode((await api.getUpdateMode()).mode); } catch { /* retain displayed value */ } }
+    finally { setBusy(false); }
+  };
+  return <div className="border-t border-[#1C3945] py-5"><h4 className="text-[#F2F0E8] font-bold mb-2">Обновления серверов</h4><p className="text-xs text-[#A8B4B7] mb-3">Настройка применяется к совместимым Slave; Master обновляется отдельно. Автоматическая установка по текущей спецификации не проверяет контрольную сумму.</p><select aria-label="Режим обновления серверов" disabled={busy} value={mode} onChange={(e) => change(e.target.value as import('../types').UpdateMode)} className="bg-[#0A1D26] text-[#F2F0E8] rounded-xl border border-[#1C3945] p-2"><option value="off">Выключено</option><option value="notify">Уведомлять</option><option value="auto">Автоматически</option></select></div>;
 }

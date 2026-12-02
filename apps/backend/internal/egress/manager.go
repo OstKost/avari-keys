@@ -143,14 +143,18 @@ func (m *Manager) GetStatus(ctx context.Context) (*models.EgressStatusResponse, 
 			var handshakeAge int64
 			var recommendation string
 
-			if dumpInfo.Found {
+			// A successful probe proves that packets traverse the interface even if
+			// the service quorum or the expected public-IP check failed. Those
+			// failures must not be reported as a frozen WireGuard session.
+			if dumpInfo.Found && dumpInfo.LatestHandshakeEpoch > 0 {
+				handshakeAge = now - dumpInfo.LatestHandshakeEpoch
+				if handshakeAge < 0 {
+					handshakeAge = 0
+				}
+			}
+			if dumpInfo.Found && report.PassedChecks == 0 && ctx.Err() == nil {
 				if dumpInfo.LatestHandshakeEpoch > 0 {
-					handshakeAge = now - dumpInfo.LatestHandshakeEpoch
-					if handshakeAge < 0 {
-						handshakeAge = 0
-					}
-					// If handshake is older than 3 minutes (180s) and probe failed, or rx is 0 with tx > 0
-					if (handshakeAge > 180 && !report.Available) || (dumpInfo.TxBytes > 0 && dumpInfo.RxBytes == 0) {
+					if handshakeAge > 180 {
 						isFrozen = true
 						recommendation = fmt.Sprintf("Зависла сессия WireGuard (последний handshake %d мин назад). Рекомендуется перезапустить службу туннеля: systemctl restart awg-quick@%s", handshakeAge/60, target.Interface)
 					}
@@ -160,7 +164,6 @@ func (m *Manager) GetStatus(ctx context.Context) (*models.EgressStatusResponse, 
 					recommendation = fmt.Sprintf("Сессия WireGuard не установила рукопожатие (0 B получено). Рекомендуется перезапустить службу туннеля: systemctl restart awg-quick@%s", target.Interface)
 				}
 			}
-
 			t := models.EgressTarget{
 				Interface:       target.Interface,
 				Node:            target.Node,

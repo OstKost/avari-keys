@@ -350,11 +350,11 @@ func (s *Storage) migrate() error {
 				return err
 			},
 		},
-	{
-		version:     4,
-		description: "torrent_blocklist",
-		apply: func(db *sql.DB) error {
-			schema := `
+		{
+			version:     4,
+			description: "torrent_blocklist",
+			apply: func(db *sql.DB) error {
+				schema := `
 CREATE TABLE IF NOT EXISTS torrent_blocklist (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     domain TEXT UNIQUE NOT NULL,
@@ -362,47 +362,38 @@ CREATE TABLE IF NOT EXISTS torrent_blocklist (
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 `
-			if _, err := db.Exec(schema); err != nil {
-				return err
-			}
+				if _, err := db.Exec(schema); err != nil {
+					return err
+				}
 
-			// Seed default public trackers and DHT bootstrap nodes (editable later).
-			defaults := []string{
-				"openbittorrent.com",
-				"tracker.opentrackr.org",
-				"thetracker.org",
-				"tracker.leechers-paradise.org",
-				"router.bittorrent.com",
-				"router.utorrent.com",
-				"dht.transmissionbt.com",
-				"dht.libtorrent.org",
-			}
-			for _, d := range defaults {
-				if _, err := db.Exec(`INSERT OR IGNORE INTO torrent_blocklist (domain, added_by) VALUES (?, 'system')`, d); err != nil {
-					return err
+				// Seed default public trackers and DHT bootstrap nodes (editable later).
+				defaults := defaultTorrentDomains
+				for _, d := range defaults {
+					if _, err := db.Exec(`INSERT OR IGNORE INTO torrent_blocklist (domain, added_by) VALUES (?, 'system')`, d); err != nil {
+						return err
+					}
 				}
-			}
-			return nil
+				return nil
+			},
 		},
-	},
-	{
-		version:     5,
-		description: "node_blocked_state",
-		apply: func(db *sql.DB) error {
-			cols := []struct{ table, col, def string }{
-				{"nodes", "is_blocked", "INTEGER NOT NULL DEFAULT 0"},
-				{"nodes", "blocked_reason", "TEXT NOT NULL DEFAULT ''"},
-				{"nodes", "blocked_at", "DATETIME DEFAULT NULL"},
-				{"nodes", "unblock_check_at", "DATETIME DEFAULT NULL"},
-			}
-			for _, c := range cols {
-				if err := addColumnIfNotExists(db, c.table, c.col, c.def); err != nil {
-					return err
+		{
+			version:     5,
+			description: "node_blocked_state",
+			apply: func(db *sql.DB) error {
+				cols := []struct{ table, col, def string }{
+					{"nodes", "is_blocked", "INTEGER NOT NULL DEFAULT 0"},
+					{"nodes", "blocked_reason", "TEXT NOT NULL DEFAULT ''"},
+					{"nodes", "blocked_at", "DATETIME DEFAULT NULL"},
+					{"nodes", "unblock_check_at", "DATETIME DEFAULT NULL"},
 				}
-			}
-			return nil
+				for _, c := range cols {
+					if err := addColumnIfNotExists(db, c.table, c.col, c.def); err != nil {
+						return err
+					}
+				}
+				return nil
+			},
 		},
-	},
 	}
 
 	for _, m := range migrations {
@@ -2492,9 +2483,30 @@ func (s *Storage) EnsureDefaultAnnouncements(ctx context.Context) error {
 
 	return nil
 }
+
 // ---- Torrent Traffic Policy ----
 
 const appSettingTorrentPolicy = "torrent_policy"
+
+var defaultTorrentDomains = []string{"openbittorrent.com", "tracker.opentrackr.org", "thetracker.org", "tracker.leechers-paradise.org", "router.bittorrent.com", "router.utorrent.com", "dht.transmissionbt.com", "dht.libtorrent.org"}
+
+// ResetTorrentBlocklist replaces the list atomically with the original defaults.
+func (s *Storage) ResetTorrentBlocklist(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `DELETE FROM torrent_blocklist`); err != nil {
+		return err
+	}
+	for _, domain := range defaultTorrentDomains {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO torrent_blocklist (domain, added_by) VALUES (?, 'system')`, domain); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
 
 // GetTrafficPolicy returns the global torrent filtering mode (defaults to "off").
 func (s *Storage) GetTrafficPolicy(ctx context.Context) (models.TrafficPolicy, error) {
@@ -2546,7 +2558,7 @@ func (s *Storage) ListTorrentBlocklist(ctx context.Context) ([]models.TorrentBlo
 		}
 		entries = append(entries, e)
 	}
-	return entries, nil
+	return entries, rows.Err()
 }
 
 // AddTorrentBlocklistDomain adds a domain to the blocklist (idempotent).

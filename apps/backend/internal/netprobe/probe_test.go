@@ -21,6 +21,10 @@ func TestTargetsRejectInvalidConfiguration(t *testing.T) {
 	if got := TargetsFromEnv(); len(got) != 1 || got[0].NodeID != 1 {
 		t.Fatalf("valid target rejected: %+v", got)
 	}
+	t.Setenv("NETWORK_PROBE_TARGETS", `[{"node_id":1,"domain":"vpn.example.test","port":443}]`)
+	if got := TargetsFromEnv(); len(got) != 1 || got[0].IP != "" {
+		t.Fatalf("DNS-tracked target without pinned IP rejected: %+v", got)
+	}
 }
 func TestAggregateSourcesAndStaleness(t *testing.T) {
 	now := time.Now().UTC()
@@ -97,5 +101,23 @@ func TestUnconfiguredInterfaceUsesDefaultDialer(t *testing.T) {
 	dialer, err := interfaceDialer("")
 	if err != nil || dialer == nil || dialer.Control != nil {
 		t.Fatalf("unconfigured interface should retain platform default dialer: %+v %v", dialer, err)
+	}
+}
+
+func TestDNSTrackedSamplesFollowCurrentPublicAddress(t *testing.T) {
+	t.Setenv("NETWORK_PROBE_INTERFACE", "")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	for _, address := range []string{"192.0.2.10", "192.0.2.11"} {
+		result := check(ctx, "test", Target{NodeID: 1, Domain: "vpn.example.test", Port: 443}, func(context.Context, string) ([]string, error) {
+			return []string{"127.0.0.1", address}, nil
+		})
+		if len(result.Checks) != 5 || !result.Checks[0].OK || result.Checks[1].Target != address || result.Checks[2].Target != net.JoinHostPort(address, "443") {
+			t.Fatalf("address %s: unexpected checks %+v", address, result.Checks)
+		}
+	}
+	result := check(ctx, "test", Target{NodeID: 1, Domain: "vpn.example.test", Port: 443}, func(context.Context, string) ([]string, error) { return []string{"127.0.0.1", "10.0.0.1"}, nil })
+	if len(result.Checks) != 5 || result.Checks[0].OK || result.Checks[1].OK || result.Checks[3].OK {
+		t.Fatalf("private DNS answers must not be probed: %+v", result.Checks)
 	}
 }

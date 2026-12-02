@@ -1,12 +1,14 @@
 package slave
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -20,6 +22,8 @@ import (
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/netprobe"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/runner"
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/update"
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/version"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/vless"
 )
 
@@ -29,7 +33,9 @@ type Config struct {
 	Port          string
 	HysteriaStore *hysteria.Store
 	MieruStore    *mieru.Store
+	VlessBackend  vless.Backend
 	Firewall      *firewall.Manager
+	Updater       *update.Worker
 }
 
 // Server is the HTTP server for Slave API.
@@ -38,7 +44,7 @@ type Server struct {
 	cfg      Config
 	runner   runner.AWGRunner
 	hysteria *hysteria.Store
-	vless    *vless.Store
+	vless    vless.Backend
 	mieru    *mieru.Store
 	firewall *firewall.Manager
 	mux      *http.ServeMux
@@ -135,8 +141,13 @@ func NewServer(cfg Config, r runner.AWGRunner) *Server {
 		firewall: cfg.Firewall,
 		mux:      http.NewServeMux(),
 	}
-	if os.Getenv("VLESS_ENABLED") == "1" && os.Getenv("VLESS_SERVER") != "" {
-		s.vless = vless.New(os.Getenv("VLESS_SERVER"))
+	s.vless = cfg.VlessBackend
+	if s.vless == nil && os.Getenv("VLESS_ENABLED") == "1" && os.Getenv("VLESS_SERVER") != "" {
+		var err error
+		s.vless, err = vless.NewBackend(os.Getenv("VLESS_SERVER"), os.Getenv("VLESS_BACKEND"), os.Getenv("VLESS_GATE_URL"), os.Getenv("VLESS_GATE_TOKEN_PATH"), "")
+		if err != nil {
+			log.Printf("[SLAVE] VLESS unavailable: %v", err)
+		}
 	}
 	s.routes()
 	return s
@@ -153,6 +164,8 @@ func (s *Server) Handler() http.Handler {
 }
 
 func (s *Server) routes() {
+	s.mux.Handle("GET /api/v1/update/mode", s.authMiddleware(http.HandlerFunc(s.handleUpdateMode)))
+	s.mux.Handle("POST /api/v1/update/mode", s.authMiddleware(http.HandlerFunc(s.handleUpdateMode)))
 	// 1. Decoy Root Page (neutral status page)
 	s.mux.HandleFunc("GET /{$}", s.handleDecoy)
 
@@ -168,6 +181,8 @@ func (s *Server) routes() {
 	s.mux.Handle("GET /api/v1/clients", s.authMiddleware(http.HandlerFunc(s.handleListClients)))
 	s.mux.Handle("GET /api/v1/clients/{name}", s.authMiddleware(http.HandlerFunc(s.handleGetClient)))
 	s.mux.Handle("DELETE /api/v1/clients/{name}", s.authMiddleware(http.HandlerFunc(s.handleDeleteClient)))
+	s.mux.Handle("POST /api/v1/vless/legacy/fence", s.authMiddleware(http.HandlerFunc(s.handleFenceLegacyVless)))
+	s.mux.Handle("POST /api/v1/vless/legacy/fence/cancel", s.authMiddleware(http.HandlerFunc(s.handleCancelLegacyVlessFence)))
 	s.mux.Handle("GET /api/v1/stats", s.authMiddleware(http.HandlerFunc(s.handleStats)))
 	s.mux.Handle("POST /api/v1/restart", s.authMiddleware(http.HandlerFunc(s.handleRestart)))
 	s.mux.Handle("GET /api/v1/backup", s.authMiddleware(http.HandlerFunc(s.handleBackup)))
@@ -235,6 +250,10 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		hyAvail = s.hysteria.CheckServiceRunning()
 	}
 	mAvail := false
+	vlessAvail := false
+	if s.vless != nil {
+		vlessAvail = s.vless.Available(r.Context())
+	}
 	if s.mieru != nil {
 		mAvail = s.mieru.CheckServiceRunning()
 	}
@@ -244,8 +263,8 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		AWGAvailable:      healthy,
 		HysteriaAvailable: hyAvail,
 		MieruAvailable:    mAvail,
-		VlessAvailable:    s.vless.Available(r.Context()),
-		Version:           "v1.10.7",
+		VlessAvailable:    vlessAvail,
+		Version:           version.Version,
 	})
 }
 
@@ -649,4 +668,48 @@ func (s *Server) handleVless(w http.ResponseWriter, r *http.Request, name string
 		status = 201
 	}
 	s.writeJSON(w, status, res)
+}
+
+func (s *Server) handleFenceLegacyVless(w http.ResponseWriter, r *http.Request) {
+	fencer, ok := s.vless.(interface {
+		FenceLegacyWrites(context.Context) (string, error)
+	})
+	if !ok {
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": "legacy VLESS fencing unavailable for this backend"})
+		return
+	}
+	digest, err := fencer.FenceLegacyWrites(r.Context())
+	if err != nil {
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "legacy VLESS fencing failed"})
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"sha256": digest, "fenced": "true"})
+}
+
+func (s *Server) handleCancelLegacyVlessFence(w http.ResponseWriter, r *http.Request) {
+	fencer, ok := s.vless.(interface {
+		CancelLegacyFence(context.Context, string) error
+	})
+	if !ok {
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": "legacy VLESS fence cancellation unavailable for this backend"})
+		return
+	}
+	var request struct {
+		SHA256 string `json:"sha256"`
+	}
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid fence cancellation request"})
+		return
+	}
+	if err := decoder.Decode(new(any)); err != io.EOF {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid fence cancellation request"})
+		return
+	}
+	if err := fencer.CancelLegacyFence(r.Context(), request.SHA256); err != nil {
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": "legacy VLESS fence cancellation refused"})
+		return
+	}
+	s.writeJSON(w, http.StatusOK, map[string]string{"fenced": "false", "sha256": request.SHA256})
 }

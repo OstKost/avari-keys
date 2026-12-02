@@ -1,0 +1,11 @@
+[Unit]
+Description=Watch the configured Hysteria certificate and key
+
+[Path]
+# Replace both placeholders with absolute paths without whitespace or systemd specifiers.
+PathChanged=@CERT_PATH@
+PathChanged=@KEY_PATH@
+Unit=avari-hysteria-cert.service
+
+[Install]
+WantedBy=multi-user.target
