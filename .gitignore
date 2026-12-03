@@ -50,6 +50,7 @@ Thumbs.db
 *.swo
 
 # Private deployment inventory
+/vps-claster.md
 *.private.json
 *.private.env
 __pycache__/
