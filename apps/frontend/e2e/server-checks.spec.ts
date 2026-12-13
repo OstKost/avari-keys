@@ -92,6 +92,11 @@ test.describe('Server Card Diagnostic Checks & Ports Inspection', () => {
     }
   });
 
+  test('shows a VLESS operator recommendation when Slave health is unavailable', async ({ page }) => {
+    await page.goto('/admin/nodes/3');
+    await expect(page.getByText('Проверьте маршрут к Slave и ответ /health.')).toBeVisible();
+  });
+
   test('displays verified hosts, ports, and protocols on Server Detail Page', async ({ page }) => {
     // Click on server title to open Server Detail Page
     const serverTitleLink = page.getByRole('button', { name: /Каскад M0 \(Москва\) -> S1/i }).first();

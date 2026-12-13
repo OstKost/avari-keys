@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -23,6 +24,11 @@ const AppVersion = "v1.17.0"
 func main() {
 	var (
 		flagCheck         = flag.Bool("check", false, "Run non-interactive pre-flight collision check")
+		flagDoctor        = flag.Bool("doctor", false, "Read-only health checks on the local installed node")
+		flagExternalVless = flag.String("probe-vless-host", "", "Check a single VLESS TCP endpoint from a separate probe host")
+		flagSSHPort       = flag.Int("ssh-port", 22, "Expected SSH TCP port")
+		flagSlavePort     = flag.Int("slave-port", 8081, "Local Slave health port for --doctor")
+		flagRealityTarget = flag.String("reality-target", "", "Expected REALITY target host:port for --doctor")
 		flagJSON          = flag.Bool("json", false, "Output machine-readable JSON report (for AI agents)")
 		flagHost          = flag.String("host", "localhost", "Target host for audit or bootstrap")
 		flagDomain        = flag.String("domain", "", "Public node domain used by protocol profiles")
@@ -38,8 +44,8 @@ func main() {
 		flagMasterTokenFD = flag.Int("master-token-fd", -1, "File descriptor containing Master admin token")
 		flagMasterUser    = flag.String("master-user", "", "Master admin username for automatic login")
 		flagMasterPassFD  = flag.Int("master-password-fd", -1, "File descriptor containing Master admin password")
-		flagVlessPort     = flag.Int("vless-port", 0, "Free VLESS TCP port for new Gate configuration")
-		flagVlessSNI      = flag.String("vless-sni", "", "Reality SNI for new VLESS configuration")
+		flagVlessPort     = flag.Int("vless-port", 0, "VLESS TCP port for bootstrap, doctor or external probe")
+		flagVlessSNI      = flag.String("vless-sni", "", "REALITY SNI for bootstrap or expected SNI for doctor")
 		flagVlessXraySHA  = flag.String("vless-xray-sha256", "", "Expected SHA-256 of preinstalled Xray binary on the node")
 		flagHysteriaCert  = flag.String("hysteria-cert-path", "", "Existing Hysteria TLS certificate path on node")
 		flagHysteriaKey   = flag.String("hysteria-key-path", "", "Existing Hysteria TLS private key path on node")
@@ -53,6 +59,55 @@ func main() {
 	if *flagVersion {
 		fmt.Printf("avari-cluster-ctl %s\n", AppVersion)
 		os.Exit(0)
+	}
+
+	if *flagDoctor || *flagExternalVless != "" {
+		if *flagNodeAdd || *flagApply || *flagCheck || (*flagDoctor && *flagExternalVless != "") ||
+			(*flagDoctor && *flagHost != "localhost") {
+			fmt.Fprintln(os.Stderr, "Use --doctor on the node itself or --probe-vless-host from a separate probe host")
+			os.Exit(2)
+		}
+		if *flagVlessPort < 0 || *flagVlessPort > 65535 ||
+			*flagSlavePort <= 0 || *flagSlavePort > 65535 || *flagSSHPort <= 0 || *flagSSHPort > 65535 {
+			fmt.Fprintln(os.Stderr, "Invalid diagnostic port")
+			os.Exit(2)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+		defer cancel()
+		var checks []probe.DoctorCheck
+		if *flagExternalVless != "" {
+			port := *flagVlessPort
+			if port == 0 {
+				port = 8443
+			}
+			checks = []probe.DoctorCheck{probe.ProbeVlessTCP(ctx, *flagExternalVless, port)}
+		} else {
+			checkVless := false
+			for _, name := range strings.Split(*flagProtocols, ",") {
+				name = strings.ToLower(strings.TrimSpace(name))
+				checkVless = checkVless || name == "vless" || name == "vless+reality"
+			}
+			checks = probe.Doctor(ctx, probe.DoctorOptions{
+				CheckVless: checkVless, VlessPort: *flagVlessPort, SlavePort: *flagSlavePort,
+				SSHPort: *flagSSHPort, ExpectedSNI: *flagVlessSNI, ExpectedTarget: *flagRealityTarget,
+			})
+		}
+		failed := false
+		for _, check := range checks {
+			failed = failed || (check.State != "ok" && check.State != "inactive")
+			if !*flagJSON {
+				fmt.Printf("%s %s\n", check.Stage, check.State)
+			}
+		}
+		if *flagJSON {
+			if err := json.NewEncoder(os.Stdout).Encode(checks); err != nil {
+				os.Exit(2)
+			}
+		}
+		if failed {
+			os.Exit(1)
+		}
+		return
 	}
 
 	readSecret := func(fd int) string {
@@ -83,6 +138,7 @@ func main() {
 		protoList := strings.Split(*flagProtocols, ",")
 		cfg := bootstrap.Config{
 			Host:                  *flagHost,
+			SSHPort:               *flagSSHPort,
 			Domain:                *flagDomain,
 			Name:                  *flagNodeName,
 			Type:                  *flagRole,
@@ -112,16 +168,27 @@ func main() {
 		})
 
 		if *flagJSON {
-			jsonStr, _ := report.RenderJSON(&conflict.AnalysisReport{
-				OverallStatus: func() string {
-					if res.Success {
-						return "HEALTHY"
-					}
-					return "CRITICAL_COLLISIONS"
-				}(),
-			})
+			analysis := &conflict.AnalysisReport{OverallStatus: "HEALTHY"}
+			for _, warning := range res.Warnings {
+				analysis.Issues = append(analysis.Issues, conflict.Issue{
+					Code: warning.Stage, Severity: conflict.SeverityWarning, Title: warning.State,
+					Recommendation: "Review the effective sshd jail with --doctor.",
+				})
+			}
+			analysis.TotalIssues = len(analysis.Issues)
+			analysis.WarningCount = analysis.TotalIssues
+			if analysis.WarningCount > 0 {
+				analysis.OverallStatus = "WARNINGS"
+			}
+			if !res.Success {
+				analysis.OverallStatus = "CRITICAL_COLLISIONS"
+			}
+			jsonStr, _ := report.RenderJSON(analysis)
 			fmt.Println(jsonStr)
 		} else {
+			for _, warning := range res.Warnings {
+				fmt.Fprintf(os.Stderr, "[warning] %s %s\n", warning.Stage, warning.State)
+			}
 			if res.Success {
 				fmt.Printf("✓ Node '%s' bootstrapped and registered successfully!\n", *flagNodeName)
 			} else {

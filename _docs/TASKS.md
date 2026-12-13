@@ -37,7 +37,8 @@
 | | | | | [TASK-113](./tasks/TASK-113-release-skill.md) |
 | | | | | [TASK-114](./tasks/TASK-114-agent-onboarding.md) |
 | | | [TASK-112](./tasks/TASK-112-release-v1.18.2.md) | | |
-| | | [TASK-110](./tasks/TASK-110-private-inventory-node-replacement.md), [TASK-111](./tasks/TASK-111-post-deploy-panel-smoke.md) | | |
+| | | [TASK-110](./tasks/TASK-110-private-inventory-node-replacement.md) | | [TASK-111](./tasks/TASK-111-post-deploy-panel-smoke.md) |
+| | | [TASK-115](./tasks/TASK-115-vless-gate-xray-drift-diagnostics.md), [TASK-116](./tasks/TASK-116-reality-xray-client-compatibility.md), [TASK-117](./tasks/TASK-117-fail2ban-all-ports-vpn.md) | | |
 | | | | | [TASK-109](./tasks/TASK-109-egress-frozen-detection.md) |
 | | | | | [TASK-075](./tasks/TASK-075-vless-reality.md) |
 | | | | | [TASK-074](./tasks/TASK-074-cascade-egress-robust-multi-ip-probes-and-ui.md), [TASK-073](./tasks/TASK-073-mieru-protocol-integration-and-key-transliteration.md), [TASK-072](./tasks/TASK-072-ui-ux-polish.md), [TASK-071](./tasks/TASK-071-admin-mission-control-and-ux-overhaul.md), [TASK-070](./tasks/TASK-070-mobile-first-key-setup.md), [TASK-069](./tasks/TASK-069-tcp-udp-monitoring-split.md) |

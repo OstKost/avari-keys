@@ -1,3 +1,4 @@
+import { vlessRecommendations } from '../utils/vlessDiagnostics';
 import { useState, useEffect, useCallback } from 'react';
 import {
   Server,
@@ -903,6 +904,11 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
                     {node.health?.vless_available ? '● Активна' : node.has_vless ? '● Не запущена' : 'Отключен'}
                   </span>
                 </div>
+                {node.has_vless && !node.health?.vless_available && (
+                  <p className="text-xs text-amber-300">
+                    {vlessRecommendations[node.health?.vless_reason ?? 'slave_health']}
+                  </p>
+                )}
                 <div className="flex justify-between items-center bg-[#06141B] px-2.5 py-1 rounded-lg border border-[#1C3945]/60">
                   <span className="text-[#A8B4B7]">Профиль портов:</span>
                   <span className="font-bold text-[#D9B96E]">

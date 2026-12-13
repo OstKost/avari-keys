@@ -89,3 +89,15 @@ iPhone 13, Pixel 5 и Desktop Chrome. `make check-ci` проверяет Go с
 `internal/master/translit.go`, `internal/client/slave_client.go`,
 `internal/runner/runner.go`, `internal/storage/sqlite.go`,
 `CreateKeyPage.tsx` и `TelegramMiniApp.tsx`.
+
+## Сверка публикации
+
+Исправление `9afd757` вошло в `origin/develop` через `2eec42f` и в тег
+`v1.18.3` (`e1ed7fb`). CI завершился успешно для
+[`develop` на `3c793ee`](https://github.com/OstKost/avari-keys/actions/runs/49125827757)
+и для [тега `v1.18.3`](https://github.com/OstKost/avari-keys/actions/runs/49128382337).
+Отдельный [запуск `main` для того же SHA](https://github.com/OstKost/avari-keys/actions/runs/49125827917)
+завершился ошибкой на шаге `Verify Slave APIs from Master` задания
+`post-deploy-smoke`. Сборка прошла. Пункт по ранее сообщённому рабочему отказу
+остаётся открытым до получения обезличенного события с временем,
+протоколом и HTTP-статусом.

@@ -99,9 +99,12 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		health, err := slaveCli.CheckHealth(r.Context())
-		if err != nil || !health.VlessAvailable {
-			slog.Warn("key creation failed", "stage", "protocol_health", "node_id", node.ID, "protocol", proto)
-			s.writeJSON(w, 503, map[string]string{"error": "VLESS недоступен на ноде"})
+		if reason := vlessFailureReason(health, err); reason != "" {
+			slog.Warn("key creation failed", "stage", "protocol_health", "node_id", node.ID, "protocol", proto, "reason", reason)
+			s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"error":  "VLESS недоступен на ноде. Выберите другой сервер или обратитесь к администратору.",
+				"reason": string(reason),
+			})
 			return
 		}
 	} else if proto == "hysteria2" {
