@@ -142,10 +142,15 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Сервер сейчас недоступен. Выберите другой сервер или повторите позже."})
 		return
 	}
-	if proto == "vless" && !health.VlessAvailable {
-		slog.Warn("key creation failed", "stage", "protocol_health", "node_id", node.ID, "protocol", proto)
-		s.writeJSON(w, 503, map[string]string{"error": "VLESS недоступен на ноде"})
-		return
+	if proto == "vless" {
+		if reason := vlessFailureReason(health, healthErr); reason != "" {
+			slog.Warn("key creation failed", "stage", "protocol_health", "node_id", node.ID, "protocol", proto, "reason", reason)
+			s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"error":  "VLESS недоступен на ноде. Выберите другой сервер или обратитесь к администратору.",
+				"reason": string(reason),
+			})
+			return
+		}
 	}
 
 	ref, err := vless.NewUUID()

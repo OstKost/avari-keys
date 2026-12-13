@@ -15,14 +15,19 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/OstKost/avari-keys-mvp/deploy/cluster-ctl/internal/masterclient"
+	"github.com/OstKost/avari-keys-mvp/deploy/cluster-ctl/internal/probe"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
+
+// masterClientFactory is replaced in tests that need a trusted test TLS server.
+var masterClientFactory = masterclient.NewClient
 
 // Config defines options for bootstrapping a node.
 type Config struct {
@@ -53,6 +58,7 @@ type Config struct {
 	VlessSNI              string   `json:"vless_sni,omitempty"`
 	VlessXraySHA256       string   `json:"vless_xray_sha256,omitempty"`
 	HysteriaSHA256        string   `json:"hysteria_sha256,omitempty"`
+	managedMieru          bool
 }
 
 // StepProgress records the execution status of an individual step.
@@ -65,13 +71,14 @@ type StepProgress struct {
 
 // Result contains full output of node bootstrapping.
 type Result struct {
-	Success      bool           `json:"success"`
-	NodeName     string         `json:"node_name"`
-	Host         string         `json:"host"`
-	RegisteredID string         `json:"registered_id,omitempty"`
-	Steps        []StepProgress `json:"steps"`
-	Logs         []string       `json:"logs"`
-	ErrorMessage string         `json:"error_message,omitempty"`
+	Success      bool                `json:"success"`
+	NodeName     string              `json:"node_name"`
+	Host         string              `json:"host"`
+	RegisteredID string              `json:"registered_id,omitempty"`
+	Steps        []StepProgress      `json:"steps"`
+	Logs         []string            `json:"logs"`
+	Warnings     []probe.DoctorCheck `json:"warnings,omitempty"`
+	ErrorMessage string              `json:"error_message,omitempty"`
 }
 
 // Executor abstracts remote SSH and local command execution.
@@ -229,10 +236,10 @@ const (
 	serverGateReleaseRepo = "OstKost/avari-server-gate"
 	serverGateAsset       = "avari-server-gate-linux-amd64.tar.gz"
 	serverGateSHA256      = "5fac69e2e393eef9357b43be98634fda75d4936d2913ae6096c866d7a7c8e660"
-	avariKeysReleaseTag   = "v1.17.1"
+	avariKeysReleaseTag   = "v1.18.3"
 	avariKeysReleaseRepo  = "OstKost/avari-keys"
 	avariSlaveAsset       = "avari-slave-amd64"
-	avariSlaveSHA256      = "eac2e1d4d86c988e68bf04b55f890258814c9840fdb01274b51855752013c96b"
+	avariSlaveSHA256      = "ffe52c9ef66d02103679d6747be1af4e8f19edc31ae19da789ad5b151709b04d"
 )
 
 func loadPinnedAsset(ctx context.Context, path, envName, repo, tag, assetName, expectedSHA string) ([]byte, error) {
@@ -503,6 +510,9 @@ func configureSlaveService(ctx context.Context, e Executor, cfg Config, apiKey s
 		apiKey, domain, boolEnv(protocolEnabled("hysteria2", "hy2", "hysteria")), domain, hy2Port,
 		boolEnv(protocolEnabled("mieru")), domain, boolToInt(protocolEnabled("vless", "vless+reality")), domain,
 		awgPort, cfg.PortProfile)
+	if cfg.managedMieru {
+		envFile += "MIERU_MANAGED_START=true\n"
+	}
 	cmd := `set -eu
 umask 077
 cat > /etc/avari-keys/slave.env
@@ -658,12 +668,12 @@ exit "$rc"`, awgInstallerSHA, port)
 //go:embed testdata/mieru_provision.py
 var mieruProvisionScript string
 
-func provisionMieru(ctx context.Context, e Executor) error {
-	_, err := e.RunWithInput(ctx, "python3 -", []byte(mieruProvisionScript))
+func provisionMieru(ctx context.Context, e Executor) (bool, error) {
+	out, err := e.RunWithInput(ctx, "python3 -", []byte(mieruProvisionScript))
 	if err != nil {
-		return fmt.Errorf("Mieru provisioning via Server Gate failed: %w", err)
+		return false, fmt.Errorf("Mieru provisioning via Server Gate failed: %w (%s)", err, strings.TrimSpace(out))
 	}
-	return nil
+	return strings.TrimSpace(out) == "mieru_awaiting_first_user", nil
 }
 
 const hysteriaProvisionScript = `import json, os, re, sys, urllib.request
@@ -713,7 +723,13 @@ func provisionHysteria(ctx context.Context, e Executor, cfg Config) error {
 
 const verifyVlessProvisionScript = `import hashlib, hmac, json, os, re, socket, sys, urllib.request
 opts = json.load(sys.stdin)
-if os.path.exists("/etc/avari-vless/config.json"):
+try:
+    os.lstat("/etc/avari-vless/config.json")
+except FileNotFoundError:
+    pass
+except OSError:
+    raise SystemExit("legacy VLESS configuration path could not be verified")
+else:
     raise SystemExit("legacy VLESS configuration exists; safe migration is required")
 with open("/etc/avari-server-gate/token", encoding="utf-8") as f: token = f.read().strip()
 if not token: raise SystemExit("Gate token unavailable")
@@ -1001,6 +1017,22 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 				// verify critical ports free
 				out, _ := e.Run(ctx, "ss -tulpn || netstat -tulpn || true")
 				logMsg("Active ports audit captured (%d bytes)", len(out))
+				sshPort := o.cfg.SSHPort
+				if sshPort <= 0 {
+					sshPort = 22
+				}
+				auditCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				check := probe.CheckSSHBanScope(auditCtx, sshPort, func(ctx context.Context, name string, args ...string) (string, error) {
+					// The checker supplies literal command arguments and restricts
+					// the action name to letters, digits, hyphens and underscores.
+					output, err := e.Run(ctx, "LC_ALL=C "+name+" "+strings.Join(args, " "))
+					return strings.TrimSpace(output), err
+				})
+				logMsg("%s: %s", check.Stage, check.State)
+				if check.State != "ok" {
+					res.Warnings = append(res.Warnings, check)
+				}
 				return nil
 			},
 		},
@@ -1070,13 +1102,37 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 						}
 					}
 				}
+				var pendingMieru, managedMieru bool
 				for _, protocol := range o.cfg.Protocols {
 					if strings.EqualFold(strings.TrimSpace(protocol), "mieru") {
-						if err := provisionMieru(ctx, e); err != nil {
+						// The verified binary decides whether an empty Mita may be
+						// started later by the first Master-issued key.
+						managedMieru = bytes.Contains(slaveBinary, []byte("MIERU_MANAGED_START"))
+						pendingMieru, err = provisionMieru(ctx, e)
+						if err != nil {
 							return err
+						}
+						if pendingMieru && !managedMieru {
+							return fmt.Errorf("Mieru awaiting its first user requires a checksum-verified Slave supporting MIERU_MANAGED_START")
 						}
 						break
 					}
+				}
+				check, err := configureSSHFail2ban(ctx, e)
+				if err != nil {
+					return err
+				}
+				logMsg("%s: %s", check.Stage, check.State)
+				switch check.State {
+				case "installed", "already_configured":
+					// The initial audit ran before provisioning the jail.
+					res.Warnings = slices.DeleteFunc(res.Warnings, func(warning probe.DoctorCheck) bool {
+						return warning.Stage == "fail2ban_ssh_scope" && warning.State == "unverified"
+					})
+				case "existing_configuration":
+					// Keep the preflight audit of the operator-owned jail.
+				default:
+					res.Warnings = append(res.Warnings, check)
 				}
 				if err := installSlaveBinary(ctx, e, slaveBinary); err != nil {
 					return err
@@ -1085,7 +1141,9 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 				if err != nil {
 					return err
 				}
-				if err := configureSlaveService(ctx, e, o.cfg, o.apiKey); err != nil {
+				slaveConfig := o.cfg
+				slaveConfig.managedMieru = managedMieru
+				if err := configureSlaveService(ctx, e, slaveConfig, o.apiKey); err != nil {
 					return err
 				}
 				for _, protocol := range o.cfg.Protocols {
@@ -1096,7 +1154,14 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 						}
 					}
 				}
-				return verifySelectedProtocols(ctx, e, o.cfg.Protocols)
+				protocols := o.cfg.Protocols
+				if pendingMieru {
+					logMsg("Mieru configured and awaiting its first key through Master")
+					protocols = slices.DeleteFunc(slices.Clone(protocols), func(protocol string) bool {
+						return strings.EqualFold(strings.TrimSpace(protocol), "mieru")
+					})
+				}
+				return verifySelectedProtocols(ctx, e, protocols)
 			},
 		},
 		{
@@ -1110,7 +1175,7 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 					return fmt.Errorf("master API URL required for registration")
 				}
 
-				mClient := masterclient.NewClient(o.cfg.MasterAPIURL, o.cfg.MasterAdminToken)
+				mClient := masterClientFactory(o.cfg.MasterAPIURL, o.cfg.MasterAdminToken)
 				if o.cfg.MasterAdminToken == "" && o.cfg.MasterUser != "" && o.cfg.MasterPassword != "" {
 					logMsg("Authenticating with Master as '%s'...", o.cfg.MasterUser)
 					if err := mClient.Login(ctx, o.cfg.MasterUser, o.cfg.MasterPassword); err != nil {

@@ -42,6 +42,9 @@ func NewClient(baseURL, authToken string) *Client {
 		AuthToken: authToken,
 		HTTPClient: &http.Client{
 			Timeout: 10 * time.Second,
+			CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
 		},
 	}
 }

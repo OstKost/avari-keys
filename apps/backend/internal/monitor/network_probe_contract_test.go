@@ -85,6 +85,9 @@ func TestMasterConsumesFreshGatewayProbeSamplesAfterTargetChange(t *testing.T) {
 
 func assertProbeContract(t *testing.T, detail *models.NodeDetailResponse, wantIP string) {
 	t.Helper()
+	if detail.APIStatus.State != "available" || detail.APIStatus.CheckedAt.IsZero() || detail.ServerStatus.State != "yellow" {
+		t.Fatalf("diagnostics confused API availability with VPN service health: API=%+v server=%+v", detail.APIStatus, detail.ServerStatus)
+	}
 	if len(detail.NetworkProbes) != 1 {
 		t.Fatalf("got %d probes", len(detail.NetworkProbes))
 	}

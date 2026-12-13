@@ -1,3 +1,4 @@
+import type { VlessReason } from '../utils/vlessDiagnostics';
 export type UserRole = 'admin' | 'user';
 
 export interface UserMonthTraffic {
@@ -101,6 +102,7 @@ export interface NodeDetailResponse extends AdminNode {
     hysteria_available?: boolean;
     mieru_available?: boolean;
     vless_available?: boolean;
+    vless_reason?: VlessReason;
     version?: string;
   };
   stats?: {

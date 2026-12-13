@@ -984,7 +984,7 @@ export function KeyModal({ keyData, onClose }: Props) {
               <MascotAvatar size="xs" withGlow={false} />
               <div className="text-xs text-[#D9E1E3] font-sans">
                 {isJsonProxy ? (
-                  <span>Нажмите «Подключить в 1 клик» для Happ или скопируйте ссылку <code>{proxyScheme}</code>.</span>
+                  <span>Откройте актуальный профиль в Happ или скопируйте ссылку <code>{proxyScheme}</code>. Если администратор изменил SNI, добавьте профиль в приложение заново.</span>
                 ) : isHysteria ? (
                   <span>Нажмите «Подключить в 1 клик» для Happ / Shadowrocket или скопируйте ссылку <code>hysteria2://</code>.</span>
                 ) : (

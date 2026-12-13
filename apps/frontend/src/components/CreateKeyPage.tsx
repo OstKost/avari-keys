@@ -1,3 +1,4 @@
+import { VlessUnavailableError } from '../utils/vlessDiagnostics';
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   ArrowLeft,
@@ -32,6 +33,7 @@ interface Props {
   keys: ClientConfigSummary[];
   currentUser?: User | null;
   onBack: () => void;
+  onDiagnoseNode?: (nodeId: number) => void;
   onCreate: (nodeId: number, deviceName: string, psk: boolean, protocol?: ProtocolType) => Promise<void>;
 }
 
@@ -192,6 +194,7 @@ export const CreateKeyPage: React.FC<Props> = ({
   currentUser,
   onBack,
   onCreate,
+  onDiagnoseNode,
 }) => {
   const safeNodes = Array.isArray(nodes) ? nodes : [];
   const isUserProOrAdmin = Boolean(currentUser?.is_pro || currentUser?.role === 'admin');
@@ -301,6 +304,7 @@ export const CreateKeyPage: React.FC<Props> = ({
   const [psk, setPsk] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [unavailableNode, setUnavailableNode] = useState<number | null>(null);
   const occupiedNames = new Set(keys.map((key) => normalizeKeyName(key.device_name)));
   const defaultName = keyNameSuggestions([mobileOS || 'Моё устройство'], occupiedNames)[0];
   const deviceName = editedName ?? defaultName;
@@ -471,6 +475,7 @@ export const CreateKeyPage: React.FC<Props> = ({
     try {
       setLoading(true);
       setError(null);
+      setUnavailableNode(null);
       await onCreate(
         selectedNodeId,
         cleanName,
@@ -479,6 +484,7 @@ export const CreateKeyPage: React.FC<Props> = ({
       );
     } catch (err: any) {
       setError(err.message || 'Ошибка создания ключа');
+      if (err instanceof VlessUnavailableError) setUnavailableNode(selectedNodeId);
     } finally {
       setLoading(false);
     }
@@ -650,6 +656,11 @@ export const CreateKeyPage: React.FC<Props> = ({
         {error && (
           <div className="bg-rose-950/60 border border-rose-800/80 text-rose-300 text-xs sm:text-sm p-4 rounded-2xl shadow-lg animate-in fade-in">
             {error}
+            {unavailableNode === selectedNodeId && unavailableNode !== null && onDiagnoseNode && (
+              <button type="button" className="ml-2 underline" onClick={() => onDiagnoseNode(unavailableNode)}>
+                Диагностика узла
+              </button>
+            )}
           </div>
         )}
 

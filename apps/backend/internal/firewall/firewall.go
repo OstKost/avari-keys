@@ -92,10 +92,10 @@ func (m *Manager) Apply(ctx context.Context, mode models.TrafficPolicy) (models.
 		return models.TrafficPolicyResponse{Mode: mode, Applied: true, Message: "filter cleared"}, nil
 
 	case models.PolicySoft:
-		m.mode = models.PolicySoft
 		if err := m.applySoft(ctx); err != nil {
 			return models.TrafficPolicyResponse{}, err
 		}
+		m.mode = models.PolicySoft
 		m.lastApplied = time.Now()
 		m.saveState()
 		return models.TrafficPolicyResponse{Mode: mode, Applied: true, Message: "soft filter applied"}, nil
@@ -171,13 +171,10 @@ func (m *Manager) StartResolver(ctx context.Context, interval time.Duration) {
 			return
 		case <-ticker.C:
 			m.mu.Lock()
-			active := m.mode == models.PolicySoft
-			m.mu.Unlock()
-			if active {
-				m.mu.Lock()
+			if m.mode == models.PolicySoft {
 				_ = m.applySoft(ctx)
-				m.mu.Unlock()
 			}
+			m.mu.Unlock()
 		}
 	}
 }

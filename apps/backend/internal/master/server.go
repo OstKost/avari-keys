@@ -306,6 +306,7 @@ func (s *Server) routes() {
 
 	s.mux.HandleFunc("GET /api/v1/admin/nodes", auth.RequireAdmin(s.handleAdminListNodes))
 	s.mux.HandleFunc("GET /api/v1/admin/nodes/{id}", auth.RequireAdmin(s.handleAdminGetNode))
+	s.mux.HandleFunc("GET /api/v1/admin/nodes/{id}/diagnose", auth.RequireAdmin(s.handleAdminVlessReadiness))
 	s.mux.HandleFunc("POST /api/v1/admin/nodes/{id}/diagnose", auth.RequireAdmin(s.handleAdminDiagnoseNode))
 	s.mux.HandleFunc("POST /api/v1/admin/nodes", auth.RequireAdmin(s.handleAdminAddNode))
 	s.mux.HandleFunc("PUT /api/v1/admin/nodes/bootstrap", auth.RequireAdmin(s.handleAdminBootstrapNode))

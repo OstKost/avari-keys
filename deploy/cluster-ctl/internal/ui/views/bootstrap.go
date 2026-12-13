@@ -84,6 +84,9 @@ func RenderBootstrapView(state *BootstrapState, width, height int, activeNode st
 				}
 				logLines = append(logLines, fmt.Sprintf("  %s %-36s [%s] (%v)", icon, step.Name, step.Status, step.Elapsed.Round(100)))
 			}
+			for _, warning := range state.Result.Warnings {
+				logLines = append(logLines, fmt.Sprintf("  ! %s [%s]", warning.Stage, warning.State))
+			}
 			if state.Result.ErrorMessage != "" {
 				logLines = append(logLines, "\nError: "+state.Result.ErrorMessage)
 			}
