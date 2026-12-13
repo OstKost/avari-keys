@@ -261,7 +261,7 @@ systemctl daemon-reload
 systemctl start avari-slave-awg-smoke.service
 ready=no
 for _ in $(seq 1 60); do
-  if curl --silent --show-error --fail http://127.0.0.1:18081/health -o "$STATE/health.json" 2>/dev/null; then
+  if curl --noproxy '*' --silent --show-error --fail --max-time 5 http://127.0.0.1:18081/health -o "$STATE/health.json" 2>/dev/null; then
     if python3 - "$STATE/health.json" <<'PY'
 import json, sys
 with open(sys.argv[1], encoding='utf-8') as f: health = json.load(f)
@@ -271,7 +271,12 @@ PY
   fi
   sleep 1
 done
-[[ "$ready" == yes ]] || { cat "$STATE/health.json" 2>/dev/null | sed -E 's/"version":"[^"]*"/"version":"[redacted]"/'; fail "Slave health did not report awg_available=true"; }
+if [[ "$ready" != yes ]]; then
+  if [[ -s "$STATE/health.json" ]]; then
+    sed -E 's/"version":"[^"]*"/"version":"[redacted]"/' "$STATE/health.json"
+  fi
+  fail "Slave health did not report awg_available=true"
+fi
 systemctl is-active --quiet avari-slave-awg-smoke.service || fail "disposable Slave unit is not active"
 echo 'PASS SLAVE_HEALTH AWG_USE_MOCK=0 awg_available=true Master_registration=none'
 echo 'AWG_SMOKE=PASS'

@@ -348,41 +348,32 @@ if sys.argv[2]=='true' and h.get('hysteria_available') is not True:
 print('PASS Slave /health vless_available=true'+(' hysteria_available=true' if sys.argv[2]=='true' else ''))
 PY
 echo "PASS Xray systemd service and TCP listener active"
-# The bootstrap config was checked above against the requested DNS Dest and
-# SNI. Only the disposable test guest gets this numeric loopback Dest override.
+# Fence the disposable Reality fixture to loopback in a single Xray restart.
 python3 - "$VLESS_SNI" <<'PY'
 import json,sys
 p='/etc/xray/config.json'
 c=json.load(open(p))
-i=c['inbounds'][0]
+ins=[i for i in c.get('inbounds',[]) if i.get('protocol')=='vless']
+if len(ins)!=1: raise SystemExit('FAIL cannot isolate test VLESS inbound')
+i=ins[0]
 r=i['streamSettings']['realitySettings']
 expected=sys.argv[1]+':443'
 if r.get('dest')!=expected or sys.argv[1] not in r.get('serverNames',[]):
     raise SystemExit('FAIL staged bootstrap Reality Dest/SNI changed before test isolation')
 r['dest']='127.0.0.1:443'
-json.dump(c,open(p,'w',encoding='utf-8'))
-print('TEST_REALITY_DEST_OVERRIDE=127.0.0.1:443 TEST_REALITY_SNI='+sys.argv[1]+' scope=disposable-guest-only')
-PY
-/usr/local/bin/xray run -test -config /etc/xray/config.json >/dev/null 2>&1 || { echo "FAIL numeric loopback Reality Dest validation"; exit 1; }
-systemctl restart xray.service
-systemctl is-active --quiet xray.service
-# Match the real VLESS compatibility harness: keep the inbound loopback-only
-# and restrict the staged Xray freedom outbound to the local HTTP target.
-python3 - <<'PY'
-import json
-p='/etc/xray/config.json'
-c=json.load(open(p))
-ins=[i for i in c.get('inbounds',[]) if i.get('protocol')=='vless']
-if len(ins)!=1: raise SystemExit('FAIL cannot isolate test VLESS inbound')
-ins[0]['listen']='127.0.0.1'
+i['listen']='127.0.0.1'
 c['routing']={'rules':[{'type':'field','network':'tcp','outboundTag':'direct'}]}
 c['outbounds']=[{'protocol':'freedom','tag':'direct','settings':{'finalRules':[{'action':'allow','ip':['127.0.0.1/32']}]}}]
+c.setdefault('log',{})['loglevel']='debug'
 json.dump(c,open(p,'w',encoding='utf-8'))
+print('TEST_REALITY_DEST_OVERRIDE=127.0.0.1:443 TEST_REALITY_SNI='+sys.argv[1]+' scope=disposable-guest-only')
 print('PASS test-only Xray loopback inbound and loopback-only outbound fence')
 PY
 /usr/local/bin/xray run -test -config /etc/xray/config.json >/dev/null 2>&1 || { echo "FAIL Xray test-only loopback fence validation"; exit 1; }
 systemctl restart xray.service
 systemctl is-active --quiet xray.service
+# Count Gate lifecycle restarts independently of the disposable fixture setup.
+systemctl reset-failed xray.service
 printf 'TEST_XRAY_CONFIGURED_BIND=%s\n' "$(python3 -c 'import json; print(json.load(open("/etc/xray/config.json"))["inbounds"][0].get("listen",""))')"
 ss -ltn "sport = :$VLESS_PORT" || true
 
@@ -622,17 +613,6 @@ if ! /usr/local/bin/xray run -test -config "$G/vless-client.json" >"$G/xray-clie
   exit 1
 fi
 echo "PASS official Xray validated the Master URI client config"
-# Enable test-only Xray diagnostics without changing Reality transport parameters.
-python3 - <<'PY'
-import json
-p='/etc/xray/config.json'
-c=json.load(open(p))
-c.setdefault('log',{})['loglevel']='debug'
-json.dump(c,open(p,'w',encoding='utf-8'))
-PY
-echo "TEST_XRAY_LOGLEVEL=debug scope=disposable-guest-only Reality transport parameters unchanged"
-systemctl restart xray.service
-systemctl is-active --quiet xray.service
 start_vless_client() {
   /usr/local/bin/xray run -config "${1:-$G/vless-client.json}" >"$G/xray-client.log" 2>&1 &
   VLESS_CLIENT_PID=$!
@@ -653,9 +633,9 @@ report_xray_diagnostics() {
   echo "VLESS_DIAGNOSTIC Go-httptest-fixture-log-begin"
   tail -n 20 "$G/reality-dest.log" 2>/dev/null || true
   echo "VLESS_DIAGNOSTIC endpoint-connectivity"
-  python3 - <<'PY'
-import socket
-for label,addr in [('reality',('127.0.0.1',443)),('target',('127.0.0.1',18082)),('server',('127.0.0.1',24443))]:
+  python3 - "$VLESS_PORT" <<'PY'
+import socket,sys
+for label,addr in [('reality',('127.0.0.1',443)),('target',('127.0.0.1',18082)),('server',('127.0.0.1',int(sys.argv[1])))]:
     try:
         s=socket.create_connection(addr,timeout=1); s.close(); print('VLESS_DIAGNOSTIC_CONNECT %s=PASS'%label)
     except Exception as e:
@@ -796,7 +776,15 @@ KEY_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("i
 [[ -n "$KEY_ID" ]] || { echo "FAIL Master returned no VLESS key ID"; exit 1; }
 revoke_code="$(curl -sS --cacert "$G/master-test.crt" -o "$G/key-revoke.json" -w '%{http_code}' \
   -H "@$G/user.header" -X DELETE "https://master.task099.test:18443/api/v1/keys/$KEY_ID")"
-[[ "$revoke_code" == 200 ]] || { echo "FAIL VLESS key revoke HTTP=$revoke_code"; exit 1; }
+if [[ "$revoke_code" != 200 ]]; then
+  echo "FAIL VLESS key revoke HTTP=$revoke_code"
+  curl -fsS --max-time 5 http://127.0.0.1:8081/health |
+    python3 -c 'import json,sys; print("VLESS_REVOKE_DIAGNOSTIC slave_available="+str(json.load(sys.stdin).get("vless_available", False)).lower())' || true
+  curl -fsS --max-time 5 -H "@$G/gate.header" http://127.0.0.1:9081/v1/vless/clients |
+    python3 -c 'import json,sys; print("VLESS_REVOKE_DIAGNOSTIC gate_still_has_client="+str(sys.argv[1] in json.load(sys.stdin)["clients"]).lower())' "$CLIENT_NAME" || true
+  report_xray_diagnostics
+  exit 1
+fi
 get_code="$(curl -sS --cacert "$G/master-test.crt" -o "$G/key-after-revoke.json" -w '%{http_code}' \
   -H "@$G/user.header" "https://master.task099.test:18443/api/v1/keys/$KEY_ID")"
 [[ "$get_code" == 404 ]] || { echo "FAIL revoked VLESS key still present HTTP=$get_code"; exit 1; }
