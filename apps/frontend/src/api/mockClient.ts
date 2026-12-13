@@ -292,6 +292,7 @@ let mockNodes: AdminNode[] = [
     is_active: true,
     online: true,
     latency_ms: 31,
+    api_status: { state: 'backup', checked_at: new Date().toISOString() },
     created_at: new Date(Date.now() - 86400000 * 8).toISOString(),
   },
   {
@@ -340,6 +341,7 @@ let mockNodes: AdminNode[] = [
     is_active: true,
     online: true,
     latency_ms: 28,
+    api_status: { state: 'unavailable', category: 'tls', checked_at: new Date().toISOString() },
     created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
   },
   {
@@ -360,9 +362,17 @@ let mockNodes: AdminNode[] = [
     is_active: true,
     online: true,
     latency_ms: 22,
+    api_status: { state: 'unknown', checked_at: new Date(Date.now() - 15 * 60_000).toISOString() },
     created_at: new Date(Date.now() - 86400000 * 1).toISOString(),
   },
 ];
+
+function mockNodeAPIStatus(node: AdminNode): NonNullable<AdminNode['api_status']> {
+  if (node.is_blocked) {
+    return { state: 'blocked', checked_at: node.blocked_at };
+  }
+  return node.api_status ?? { state: node.online ? 'available' : 'unavailable', checked_at: new Date().toISOString() };
+}
 
 let mockKeys: (ClientConfigDetail & {
   user_id: number;
@@ -1052,7 +1062,7 @@ bandwidth:
     return mockNodes.map((n) => ({
       ...n,
       latency_ms: n.online ? Math.floor(20 + Math.random() * 25) : undefined,
-      api_status: n.api_status || { state: n.is_blocked ? 'blocked' : n.online ? 'available' : 'unavailable', checked_at: new Date().toISOString() },
+      api_status: mockNodeAPIStatus(n),
       server_status: n.server_status || {
         state: n.is_blocked ? 'blocked' : n.online ? 'green' : 'red',
         checked_at: new Date().toISOString(),
@@ -1151,7 +1161,7 @@ bandwidth:
     return {
       ...node,
       latency_ms: node.online ? Math.floor(22 + Math.random() * 15) : undefined,
-      api_status: node.api_status || { state: node.is_blocked ? 'blocked' : node.online ? 'available' : 'unavailable', checked_at: new Date().toISOString() },
+      api_status: mockNodeAPIStatus(node),
       server_status: node.server_status || {
         state: node.online ? 'green' : 'red',
         checked_at: new Date().toISOString(),

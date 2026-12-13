@@ -39,7 +39,7 @@ import { useToast } from '../context/ToastContext';
 import { Loader } from './Loader';
 import { Tooltip } from './Tooltip';
 import { COUNTRIES, formatNodeRouting, getCountryInfo } from '../utils/country';
-import { ServerChecksChips, ServerChecksExpanded, parseServerChecks } from './ServerChecksViewer';
+import { NodeAPIStatus, ServerChecksChips, ServerChecksExpanded, parseServerChecks } from './ServerChecksViewer';
 
 const STORAGE_VIEW_KEY = 'avari_nodes_view_mode';
 
@@ -83,16 +83,6 @@ function NodeHealthBadge({ label, status }: { label: string; status?: AdminNode[
       {reason && <div className="text-[10px] text-[#A8B4B7] max-w-[220px] truncate" title={reason}>{reason}</div>}
     </div>
   );
-}
-
-function NodeAPIBadge({ status }: { status?: AdminNode['api_status'] }) {
-  const state = status?.state || 'unknown';
-  const labels = { available: 'Доступен', backup: 'Через резерв', unavailable: 'Недоступен', unknown: 'Нет свежих данных', blocked: 'Заблокирован' };
-  const reasons = { tls: 'Ошибка TLS', authorization: 'Ошибка авторизации', timeout: 'Тайм-аут', network: 'Ошибка сети', http: 'Ошибка HTTP', invalid_response: 'Некорректный ответ' };
-  const checked = status?.checked_at && !status.checked_at.startsWith('0001-') ? new Date(status.checked_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) : '';
-  return <div className="text-xs text-[#A8B4B7]" title={status?.category ? reasons[status.category] : undefined}>
-    API: {labels[state]}{checked && ` · ${checked}`}{status?.category && ` · ${reasons[status.category]}`}
-  </div>;
 }
 
 interface AdminNodesProps {
@@ -1260,7 +1250,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                   <div className="grid grid-cols-2 gap-2 pt-1">
                     <NodeHealthBadge label="Сервер" status={node.server_status} />
                     <NodeHealthBadge label="Сеть" status={node.network_status} />
-                    <NodeAPIBadge status={node.api_status} />
+                    <NodeAPIStatus status={node.api_status} />
                   </div>
 
                   {/* Detailed Checks, Hosts & Ports Block */}
@@ -1569,7 +1559,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                           <NodeHealthBadge label="Сервер" status={node.server_status} />
                           <NodeHealthBadge label="Сеть" status={node.network_status} />
                         </div>
-                        <NodeAPIBadge status={node.api_status} />
+                        <NodeAPIStatus status={node.api_status} />
 
                         <div className="pt-1.5 space-y-1">
                           <div className="flex items-center justify-between gap-2">

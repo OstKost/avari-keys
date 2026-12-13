@@ -38,7 +38,7 @@ import { COUNTRIES, formatNodeRouting, getCountryInfo } from '../utils/country';
 import { useToast } from '../context/ToastContext';
 import { Loader } from './Loader';
 import { ConfirmModal } from './ConfirmModal';
-import { ServerChecksChips, parseHostAndPort } from './ServerChecksViewer';
+import { NodeAPIStatus, ServerChecksChips, parseHostAndPort } from './ServerChecksViewer';
 
 interface ServerDetailPageProps {
   nodeId: number;
@@ -787,12 +787,9 @@ export function ServerDetailPage({ nodeId, onBack, onNodeUpdated }: ServerDetail
               <p className="text-xs text-[#A8B4B7] font-sans mt-2 leading-relaxed">
                 {node.server_status?.reason || (node.online ? 'Служба отвечает нормально' : 'Узел не отвечает на запросы Slave API')}
               </p>
-              {node.api_status && (
-                <p className="text-xs text-[#A8B4B7] mt-2">
-                  API: {{ available: 'доступен', backup: 'доступен через резерв', unavailable: 'недоступен', unknown: 'нет свежих данных', blocked: 'узел заблокирован' }[node.api_status.state]}
-                  {node.api_status.category && ` · ${{ tls: 'ошибка TLS', authorization: 'ошибка авторизации', timeout: 'тайм-аут', network: 'ошибка сети', http: 'ошибка HTTP', invalid_response: 'некорректный ответ' }[node.api_status.category]}`}
-                </p>
-              )}
+              <div className="mt-2">
+                <NodeAPIStatus status={node.api_status} />
+              </div>
 
               <div className="mt-3 pt-2.5 border-t border-[#1C3945]/60 text-xs font-mono space-y-1">
                 <div className="flex justify-between items-center text-[11px]">

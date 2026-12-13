@@ -132,4 +132,12 @@ func runScheduledBackupHelper(t *testing.T) {
 	if unavailableAt.IsZero() || !secondHealthy.After(firstHealthy) {
 		t.Fatalf("missing isolation samples: unavailable=%v healthy=%v,%v", unavailableAt, firstHealthy, secondHealthy)
 	}
+	if err := os.Remove(os.Getenv("AVARI_BACKUP_DOWN_FILE")); err != nil {
+		t.Fatal(err)
+	}
+	restoredBackupAt := wait("fallback", "backup", unavailableAt)
+	if err := os.Remove(os.Getenv("AVARI_PRIMARY_DOWN_FILE")); err != nil {
+		t.Fatal(err)
+	}
+	wait("fallback", "available", restoredBackupAt)
 }
