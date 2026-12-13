@@ -2,17 +2,21 @@ package master
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/auth"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/client"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/runner"
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/storage"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/vless"
 )
 
@@ -40,6 +44,10 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 	if req.DeviceName == "" {
 		req.DeviceName = "device"
 	}
+	if utf8.RuneCountInString(req.DeviceName) > 64 {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Название устройства должно быть не длиннее 64 символов"})
+		return
+	}
 
 	node, err := s.storage.GetNodeByID(r.Context(), req.NodeID)
 	if err != nil || !node.IsActive {
@@ -52,6 +60,10 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "User not found"})
 		return
 	}
+	if !user.IsActive {
+		s.writeJSON(w, http.StatusForbidden, map[string]string{"error": "Учётная запись не активирована"})
+		return
+	}
 
 	if node.IsBackup && !user.IsPro && user.Role != models.RoleAdmin {
 		s.writeJSON(w, http.StatusForbidden, map[string]string{
@@ -60,28 +72,38 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Transliterate Russian/Cyrillic device names into clean Latin for client names and stored device name
-	translitDevice := Transliterate(req.DeviceName)
-	cleanDevice := SanitizeDeviceNameForClient(req.DeviceName)
-	clientName := fmt.Sprintf("u%d_%s", claims.UserID, cleanDevice)
+	const nameTaken = "У вас уже есть ключ с таким именем. Выберите другое имя."
 	proto := strings.ToLower(strings.TrimSpace(req.Protocol))
+	// Serialize issuance for the account before mutating Slave. SQLite also checks
+	// the name atomically when saving it.
+	lock := &s.keyCreateMu[claims.UserID%int64(len(s.keyCreateMu))]
+	lock.Lock()
+	defer lock.Unlock()
+
+	taken, err := s.storage.ClientConfigNameTaken(r.Context(), claims.UserID, req.DeviceName)
+	if err != nil {
+		slog.Warn("key creation failed", "stage", "check_name", "node_id", node.ID)
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Не удалось проверить имя ключа"})
+		return
+	}
+	if taken {
+		s.writeJSON(w, http.StatusConflict, map[string]string{"error": nameTaken})
+		return
+	}
+
+	slaveCli := client.NewSlaveClient(node.APIURL, node.APIKey)
 	if proto == "vless" {
 		req.PSK = false
-		if !user.IsActive || !node.HasVless || node.Type != "direct" {
+		if !node.HasVless || node.Type != "direct" {
 			s.writeJSON(w, 403, map[string]string{"error": "VLESS недоступен"})
 			return
 		}
-		health, err := client.NewSlaveClient(node.APIURL, node.APIKey).CheckHealth(r.Context())
+		health, err := slaveCli.CheckHealth(r.Context())
 		if err != nil || !health.VlessAvailable {
+			slog.Warn("key creation failed", "stage", "protocol_health", "node_id", node.ID, "protocol", proto)
 			s.writeJSON(w, 503, map[string]string{"error": "VLESS недоступен на ноде"})
 			return
 		}
-		ref, err := vless.NewUUID()
-		if err != nil {
-			s.writeJSON(w, 500, map[string]string{"error": "key identifier unavailable"})
-			return
-		}
-		clientName = "vless_" + ref
 	} else if proto == "hysteria2" {
 		if !node.HasHysteria {
 			s.writeJSON(w, http.StatusBadRequest, map[string]string{
@@ -100,16 +122,37 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		proto = "awg"
 	}
 
-	// Call Slave API
-	slaveCli := client.NewSlaveClient(node.APIURL, node.APIKey)
+	ref, err := vless.NewUUID()
+	if err != nil {
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Не удалось создать идентификатор ключа"})
+		return
+	}
+	clientName := "vless_" + ref
+	if proto != "vless" {
+		base := fmt.Sprintf("u%d_%s", claims.UserID, SanitizeDeviceNameForClient(req.DeviceName))
+		suffix := "_" + strings.ReplaceAll(ref, "-", "")[:20]
+		clientName = base[:min(len(base), runner.MaxClientNameLength-len(suffix))] + suffix
+	}
+
 	slaveResp, err := slaveCli.CreateClient(r.Context(), clientName, req.PSK, proto)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": fmt.Sprintf("Slave node failed: %v", err)})
+		slog.Warn("key creation failed", "stage", "slave_create", "node_id", node.ID, "protocol", proto,
+			"reason", client.HealthFailureCategory(err), "upstream_status", client.ResponseStatus(err))
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Сервер не смог создать ключ"})
 		return
 	}
 
+	// A successful Slave response means the profile already exists. Finish saving
+	// or revoking it even if the caller disconnects.
+	resultContext := context.WithoutCancel(r.Context())
+	revokeNewClient := func() {
+		if err := slaveCli.DeleteClient(resultContext, clientName, proto); err != nil {
+			slog.Warn("key creation cleanup failed", "node_id", node.ID, "protocol", proto, "operation_id", ref)
+		}
+	}
 	if proto == "vless" {
 		if slaveResp.Protocol != "vless" || !strings.HasPrefix(slaveResp.VPNURI, "vless://") {
+			revokeNewClient()
 			s.writeJSON(w, 502, map[string]string{"error": "Invalid VLESS response"})
 			return
 		}
@@ -132,15 +175,17 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Save record in DB with PublicKey, AllocatedIP, and Protocol (using transliterated device name)
-	keyRecord, err := s.storage.CreateClientConfig(r.Context(), claims.UserID, node.ID, clientName, translitDevice, slaveResp.PublicKey, allocIP, proto)
+	saveContext, cancelSave := context.WithTimeout(resultContext, 10*time.Second)
+	keyRecord, err := s.storage.CreateClientConfig(saveContext, claims.UserID, node.ID, clientName, req.DeviceName, slaveResp.PublicKey, allocIP, proto)
+	cancelSave()
 	if err != nil {
-		if proto == "vless" {
-			if revokeErr := slaveCli.DeleteClient(context.WithoutCancel(r.Context()), clientName, "vless"); revokeErr != nil {
-				log.Printf("VLESS cleanup required on node %d for reference %s", node.ID, clientName)
-			}
+		revokeNewClient()
+		if errors.Is(err, storage.ErrClientConfigNameTaken) {
+			s.writeJSON(w, http.StatusConflict, map[string]string{"error": nameTaken})
+			return
 		}
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		slog.Warn("key creation failed", "stage", "save_metadata", "node_id", node.ID, "protocol", proto, "operation_id", ref)
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Не удалось сохранить ключ"})
 		return
 	}
 
@@ -156,7 +201,7 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 	} else if proto == "mieru" {
 		pskDetails += " [Mieru]"
 	}
-	s.logActivity(r, &claims.UserID, claims.Username, models.CategoryKeys, "key_create", fmt.Sprintf("Создан VPN-ключ «%s» (%s)%s на сервере «%s»", translitDevice, clientName, pskDetails, node.Name))
+	s.logActivity(r, &claims.UserID, claims.Username, models.CategoryKeys, "key_create", fmt.Sprintf("Создан VPN-ключ «%s» (%s)%s на сервере «%s»", req.DeviceName, clientName, pskDetails, node.Name))
 
 	if proto == "awg" {
 		cleanConfig := runner.SanitizeAWGConfig(slaveResp.Config)

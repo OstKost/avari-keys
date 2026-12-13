@@ -33,6 +33,7 @@
 | | | [TASK-106](./tasks/TASK-106-server-gate-openapi-drift.md) | | |
 | | | [TASK-107](./tasks/TASK-107-hysteria-caddy-certificate-renewal.md) | | |
 | | | [TASK-108](./tasks/TASK-108-slave-loopback-bind.md) | | |
+| | | | | [TASK-118](./tasks/TASK-118-intermittent-key-creation.md) |
 | | | | | [TASK-113](./tasks/TASK-113-release-skill.md) |
 | | | | | [TASK-114](./tasks/TASK-114-agent-onboarding.md) |
 | | | [TASK-112](./tasks/TASK-112-release-v1.18.2.md) | | |

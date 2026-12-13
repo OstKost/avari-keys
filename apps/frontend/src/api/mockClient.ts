@@ -1,3 +1,4 @@
+import { KeyNameConflictError, MAX_KEY_NAME_LENGTH, normalizeKeyName } from '../utils/keyNames';
 import {
   User,
   NodePublic,
@@ -883,13 +884,21 @@ export const mockApi = {
   },
 
   async createKey(nodeId: number, deviceName: string, psk?: boolean, protocol?: ProtocolType): Promise<ClientConfigDetail> {
+    if (!mockCurrentUser.is_active) throw new Error('Учётная запись не активирована');
+    deviceName = deviceName.trim() || 'device';
+    if (Array.from(deviceName).length > MAX_KEY_NAME_LENGTH) {
+      throw new Error('Название устройства должно быть не длиннее 64 символов');
+    }
+    if (mockKeys.some((key) => key.user_id === mockCurrentUser.id && normalizeKeyName(key.device_name) === normalizeKeyName(deviceName))) {
+      throw new KeyNameConflictError();
+    }
     const node = mockNodes.find((n) => n.id === nodeId);
     const nodeName = node ? node.name : 'Unknown Node';
     const nodeType = node ? node.type : 'direct';
     const id = Math.max(0, ...mockKeys.map(key => key.id)) + 1;
-    const translitDevice = transliterate(deviceName);
     const cleanDevice = sanitizeDeviceName(deviceName);
-    const clientName = `u${mockCurrentUser.id}_${cleanDevice}`;
+    const suffix = `_demo${id}`;
+    const clientName = `u${mockCurrentUser.id}_${cleanDevice}`.slice(0, MAX_KEY_NAME_LENGTH - suffix.length) + suffix;
     const pskLine = psk ? '\nPresharedKey = aMockPresharedKeyForShadowrocket12345=' : '';
 
     let config = `[Interface]
@@ -952,7 +961,7 @@ bandwidth:
       id,
       user_id: mockCurrentUser.id,
       client_name: clientName,
-      device_name: translitDevice,
+      device_name: deviceName,
       node_id: nodeId,
       node_name: nodeName,
       node_type: nodeType,

@@ -8,12 +8,14 @@ import (
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 )
 
-var validClientNameRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-\.]{1,64}$`)
+const MaxClientNameLength = 64
+
+var validClientNameRegex = regexp.MustCompile(fmt.Sprintf(`^[a-zA-Z0-9_\-\.]{1,%d}$`, MaxClientNameLength))
 
 // ValidateClientName checks that client names do not contain special shell characters.
 func ValidateClientName(name string) error {
 	if !validClientNameRegex.MatchString(name) {
-		return fmt.Errorf("invalid client name '%s': must match [a-zA-Z0-9_-.], length 1-64", name)
+		return fmt.Errorf("invalid client name '%s': must match [a-zA-Z0-9_-.], length 1-%d", name, MaxClientNameLength)
 	}
 	return nil
 }
@@ -33,4 +35,3 @@ type AWGRunner interface {
 	GetEgressStatus(ctx context.Context) (*models.EgressStatusResponse, error)
 	RestartEgress(ctx context.Context, devName string) error
 }
-

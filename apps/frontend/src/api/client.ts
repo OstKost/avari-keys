@@ -1,3 +1,4 @@
+import { KeyNameConflictError } from '../utils/keyNames';
 import {
   User,
   NodePublic,
@@ -226,6 +227,7 @@ const realApi = {
         protocol: protocol || 'awg',
       }),
     });
+    if (res.status === 409) throw new KeyNameConflictError();
     return handleResponse<ClientConfigDetail>(res);
   },
 
