@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -1095,6 +1096,22 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 						}
 						break
 					}
+				}
+				check, err := configureSSHFail2ban(ctx, e)
+				if err != nil {
+					return err
+				}
+				logMsg("%s: %s", check.Stage, check.State)
+				switch check.State {
+				case "installed", "already_configured":
+					// The initial audit ran before provisioning the jail.
+					res.Warnings = slices.DeleteFunc(res.Warnings, func(warning probe.DoctorCheck) bool {
+						return warning.Stage == "fail2ban_ssh_scope" && warning.State == "unverified"
+					})
+				case "existing_configuration":
+					// Keep the preflight audit of the operator-owned jail.
+				default:
+					res.Warnings = append(res.Warnings, check)
 				}
 				if err := installSlaveBinary(ctx, e, slaveBinary); err != nil {
 					return err
