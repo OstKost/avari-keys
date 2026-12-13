@@ -26,6 +26,9 @@ import (
 	"golang.org/x/crypto/ssh/knownhosts"
 )
 
+// masterClientFactory is replaced in tests that need a trusted test TLS server.
+var masterClientFactory = masterclient.NewClient
+
 // Config defines options for bootstrapping a node.
 type Config struct {
 	Host                  string   `json:"host"`
@@ -55,6 +58,7 @@ type Config struct {
 	VlessSNI              string   `json:"vless_sni,omitempty"`
 	VlessXraySHA256       string   `json:"vless_xray_sha256,omitempty"`
 	HysteriaSHA256        string   `json:"hysteria_sha256,omitempty"`
+	managedMieru          bool
 }
 
 // StepProgress records the execution status of an individual step.
@@ -506,6 +510,9 @@ func configureSlaveService(ctx context.Context, e Executor, cfg Config, apiKey s
 		apiKey, domain, boolEnv(protocolEnabled("hysteria2", "hy2", "hysteria")), domain, hy2Port,
 		boolEnv(protocolEnabled("mieru")), domain, boolToInt(protocolEnabled("vless", "vless+reality")), domain,
 		awgPort, cfg.PortProfile)
+	if cfg.managedMieru {
+		envFile += "MIERU_MANAGED_START=true\n"
+	}
 	cmd := `set -eu
 umask 077
 cat > /etc/avari-keys/slave.env
@@ -661,12 +668,12 @@ exit "$rc"`, awgInstallerSHA, port)
 //go:embed testdata/mieru_provision.py
 var mieruProvisionScript string
 
-func provisionMieru(ctx context.Context, e Executor) error {
-	_, err := e.RunWithInput(ctx, "python3 -", []byte(mieruProvisionScript))
+func provisionMieru(ctx context.Context, e Executor) (bool, error) {
+	out, err := e.RunWithInput(ctx, "python3 -", []byte(mieruProvisionScript))
 	if err != nil {
-		return fmt.Errorf("Mieru provisioning via Server Gate failed: %w", err)
+		return false, fmt.Errorf("Mieru provisioning via Server Gate failed: %w (%s)", err, strings.TrimSpace(out))
 	}
-	return nil
+	return strings.TrimSpace(out) == "mieru_awaiting_first_user", nil
 }
 
 const hysteriaProvisionScript = `import json, os, re, sys, urllib.request
@@ -1095,10 +1102,18 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 						}
 					}
 				}
+				var pendingMieru, managedMieru bool
 				for _, protocol := range o.cfg.Protocols {
 					if strings.EqualFold(strings.TrimSpace(protocol), "mieru") {
-						if err := provisionMieru(ctx, e); err != nil {
+						// The verified binary decides whether an empty Mita may be
+						// started later by the first Master-issued key.
+						managedMieru = bytes.Contains(slaveBinary, []byte("MIERU_MANAGED_START"))
+						pendingMieru, err = provisionMieru(ctx, e)
+						if err != nil {
 							return err
+						}
+						if pendingMieru && !managedMieru {
+							return fmt.Errorf("Mieru awaiting its first user requires a checksum-verified Slave supporting MIERU_MANAGED_START")
 						}
 						break
 					}
@@ -1126,7 +1141,9 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 				if err != nil {
 					return err
 				}
-				if err := configureSlaveService(ctx, e, o.cfg, o.apiKey); err != nil {
+				slaveConfig := o.cfg
+				slaveConfig.managedMieru = managedMieru
+				if err := configureSlaveService(ctx, e, slaveConfig, o.apiKey); err != nil {
 					return err
 				}
 				for _, protocol := range o.cfg.Protocols {
@@ -1137,7 +1154,14 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 						}
 					}
 				}
-				return verifySelectedProtocols(ctx, e, o.cfg.Protocols)
+				protocols := o.cfg.Protocols
+				if pendingMieru {
+					logMsg("Mieru configured and awaiting its first key through Master")
+					protocols = slices.DeleteFunc(slices.Clone(protocols), func(protocol string) bool {
+						return strings.EqualFold(strings.TrimSpace(protocol), "mieru")
+					})
+				}
+				return verifySelectedProtocols(ctx, e, protocols)
 			},
 		},
 		{
@@ -1151,7 +1175,7 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 					return fmt.Errorf("master API URL required for registration")
 				}
 
-				mClient := masterclient.NewClient(o.cfg.MasterAPIURL, o.cfg.MasterAdminToken)
+				mClient := masterClientFactory(o.cfg.MasterAPIURL, o.cfg.MasterAdminToken)
 				if o.cfg.MasterAdminToken == "" && o.cfg.MasterUser != "" && o.cfg.MasterPassword != "" {
 					logMsg("Authenticating with Master as '%s'...", o.cfg.MasterUser)
 					if err := mClient.Login(ctx, o.cfg.MasterUser, o.cfg.MasterPassword); err != nil {

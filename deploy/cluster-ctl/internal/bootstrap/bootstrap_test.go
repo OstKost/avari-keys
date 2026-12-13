@@ -642,13 +642,15 @@ func TestMieruProvisionUsesNestedStatusAndFailsClosed(t *testing.T) {
 		statusBody    string
 		users         any
 		wantService   bool
+		wantPending   bool
 		wantErr       bool
 		wantErrorText string
 	}{
 		{name: "active is not restarted", statusCode: http.StatusOK, statusBody: `{"mita":{"proxy_running":true}}`, wantErr: false},
 		{name: "stopped starts with registered user", statusCode: http.StatusOK, statusBody: `{"mita":{"proxy_running":false}}`, users: registeredUsers, wantService: true},
-		{name: "stopped without user does not invent credential", statusCode: http.StatusOK, statusBody: `{"mita":{"proxy_running":false}}`, users: []map[string]string{}, wantErr: true, wantErrorText: "registered user"},
-		{name: "Gate null users DTO is empty and fails closed", statusCode: http.StatusOK, statusBody: `{"mita":{"proxy_running":false}}`, wantErr: true, wantErrorText: "registered user"},
+		{name: "stopped without user awaits the first Master key", statusCode: http.StatusOK, statusBody: `{"mita":{"proxy_running":false}}`, users: []map[string]string{}, wantPending: true},
+		{name: "Gate null users DTO is empty and awaits the first Master key", statusCode: http.StatusOK, statusBody: `{"mita":{"proxy_running":false}}`, wantPending: true},
+		{name: "stopped with malformed users fails closed", statusCode: http.StatusOK, statusBody: `{"mita":{"proxy_running":false}}`, users: "unexpected", wantErr: true, wantErrorText: "refusing Mieru cold start"},
 		{name: "legacy top level field rejected", statusCode: http.StatusOK, statusBody: `{"proxy_running":true}`, wantErr: true, wantErrorText: "mita.proxy_running"},
 		{name: "malformed nested field rejected", statusCode: http.StatusOK, statusBody: `{"mita":{"proxy_running":"true"}}`, wantErr: true, wantErrorText: "mita.proxy_running"},
 		{name: "unavailable status rejected", statusCode: http.StatusServiceUnavailable, statusBody: `{"error":"unavailable"}`, wantErr: true, wantErrorText: "GET /status failed"},
@@ -666,7 +668,159 @@ func TestMieruProvisionUsesNestedStatusAndFailsClosed(t *testing.T) {
 			if gotService != tt.wantService {
 				t.Fatalf("service call = %t, paths = %v", gotService, paths)
 			}
+			if gotPending := strings.Contains(output, "mieru_awaiting_first_user"); gotPending != tt.wantPending {
+				t.Fatalf("pending output = %t, output=%s", gotPending, output)
+			}
 		})
+	}
+}
+
+func TestMieruProvisionDoesNotFollowRedirectsWithGateToken(t *testing.T) {
+	var redirected atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/config" {
+			http.Redirect(w, r, "/v1/redirected", http.StatusTemporaryRedirect)
+			return
+		}
+		if r.URL.Path == "/v1/redirected" {
+			redirected.Store(true)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer server.Close()
+	tokenFile := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(tokenFile, []byte("test-token"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	script := strings.ReplaceAll(mieruProvisionScript, "/etc/avari-server-gate/token", tokenFile)
+	script = strings.ReplaceAll(script, "http://127.0.0.1:9081", server.URL)
+	cmd := exec.Command("python3", "-c", script)
+	if out, err := cmd.CombinedOutput(); err == nil {
+		t.Fatalf("redirected authenticated request must fail, output=%s", out)
+	}
+	if redirected.Load() {
+		t.Fatal("Gate token was forwarded to a redirect target")
+	}
+}
+
+type mieruPendingExecutor struct {
+	*protocolHealthExecutor
+	provisionOutput string
+	envInputs       [][]byte
+}
+
+func (e *mieruPendingExecutor) RunWithInput(ctx context.Context, command string, input []byte) (string, error) {
+	e.commands = append(e.commands, command)
+	switch {
+	case command == "python3 -":
+		return e.provisionOutput, nil
+	case strings.Contains(command, "cat > /etc/avari-keys/slave.env"):
+		e.envInputs = append(e.envInputs, append([]byte(nil), input...))
+	}
+	return "", ctx.Err()
+}
+
+func (e *mieruPendingExecutor) slaveEnv() string {
+	if len(e.envInputs) == 0 {
+		return ""
+	}
+	return string(e.envInputs[len(e.envInputs)-1])
+}
+
+func writeMieruBootstrapInputs(t *testing.T, managedStart bool) string {
+	t.Helper()
+	dir := t.TempDir()
+	archivePath := filepath.Join(dir, "gate.tar.gz")
+	archive := []byte("test server gate archive")
+	if err := os.WriteFile(archivePath, archive, 0600); err != nil {
+		t.Fatal(err)
+	}
+	archiveHash := sha256.Sum256(archive)
+	t.Setenv("AVARI_SERVER_GATE_SHA256", hex.EncodeToString(archiveHash[:]))
+	slavePath := filepath.Join(dir, "slave")
+	slave := make([]byte, 64)
+	copy(slave, []byte{0x7f, 'E', 'L', 'F', 2, 1, 1})
+	binary.LittleEndian.PutUint16(slave[16:], 2)
+	binary.LittleEndian.PutUint16(slave[18:], 62)
+	binary.LittleEndian.PutUint32(slave[20:], 1)
+	binary.LittleEndian.PutUint16(slave[52:], 64)
+	slave = append(slave, []byte("SLAVE_HOST")...)
+	if managedStart {
+		slave = append(slave, []byte("MIERU_MANAGED_START")...)
+	}
+	if err := os.WriteFile(slavePath, slave, 0600); err != nil {
+		t.Fatal(err)
+	}
+	slaveHash := sha256.Sum256(slave)
+	t.Setenv("AVARI_SLAVE_BINARY", slavePath)
+	t.Setenv("AVARI_SLAVE_SHA256", hex.EncodeToString(slaveHash[:]))
+	return archivePath
+}
+
+func TestMieruAwaitingFirstUserRegistersConfiguredCapability(t *testing.T) {
+	archivePath := writeMieruBootstrapInputs(t, true)
+	e := &mieruPendingExecutor{protocolHealthExecutor: &protocolHealthExecutor{}, provisionOutput: "mieru_awaiting_first_user\n"}
+	var registered masterclient.RegisterNodePayload
+	master := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPut && r.URL.Path == "/api/v1/admin/nodes/bootstrap" {
+			if err := json.NewDecoder(r.Body).Decode(&registered); err != nil {
+				t.Error(err)
+			}
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":42}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer master.Close()
+
+	previousFactory := masterClientFactory
+	masterClientFactory = func(baseURL, token string) *masterclient.Client {
+		c := masterclient.NewClient(baseURL, token)
+		c.HTTPClient = master.Client()
+		return c
+	}
+	defer func() { masterClientFactory = previousFactory }()
+
+	o := NewOrchestrator(Config{
+		Host: "disposable-node.example.test", Name: "test-node", Type: "direct",
+		Protocols: []string{"mieru"}, ServerGateArchivePath: archivePath,
+		RegisterWithMaster: true, MasterAPIURL: master.URL,
+	})
+	o.executorFactory = func(Config) (Executor, error) { return e, nil }
+	result := o.Execute(context.Background(), nil)
+	if !result.Success || result.RegisteredID != "42" {
+		t.Fatalf("pending Mieru bootstrap must register the node: %+v", result)
+	}
+	if !registered.HasMieru || registered.HasHysteria || registered.HasVLESS {
+		t.Fatalf("registered capabilities must describe only configured Mieru: %+v", registered)
+	}
+	if !strings.Contains(e.slaveEnv(), "MIERU_MANAGED_START=true") {
+		t.Fatalf("Slave must be told to manage the first Mieru start: %q", e.slaveEnv())
+	}
+	for _, command := range e.commands {
+		if strings.Contains(command, "protocols not healthy") {
+			t.Fatalf("idle Mieru must not be probed as healthy before its first key: %q", command)
+		}
+	}
+}
+
+func TestMieruAwaitingFirstUserRequiresManagedStartSupport(t *testing.T) {
+	archivePath := writeMieruBootstrapInputs(t, false)
+	e := &mieruPendingExecutor{protocolHealthExecutor: &protocolHealthExecutor{}, provisionOutput: "mieru_awaiting_first_user"}
+	o := NewOrchestrator(Config{
+		Host: "disposable-node.example.test", Name: "test-node", Type: "direct",
+		Protocols: []string{"mieru"}, ServerGateArchivePath: archivePath,
+	})
+	o.executorFactory = func(Config) (Executor, error) { return e, nil }
+	result := o.Execute(context.Background(), nil)
+	if result.Success || !strings.Contains(result.ErrorMessage, "MIERU_MANAGED_START") {
+		t.Fatalf("an idle Mieru without managed-start support must fail closed: %+v", result)
+	}
+	if len(e.envInputs) != 0 {
+		t.Fatal("Slave must not be configured when managed-start support is missing")
 	}
 }
 

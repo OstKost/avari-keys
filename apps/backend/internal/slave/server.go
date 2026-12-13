@@ -27,6 +27,12 @@ import (
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/vless"
 )
 
+// ManagedStartEnv enables the two-stage Mieru cold start: the first profile
+// issued through Master starts Mita, and revoking the last profile stops it.
+// Bootstrap looks for this literal in the built Slave before it accepts a node
+// whose Gate user list is still empty.
+const ManagedStartEnv = "MIERU_MANAGED_START"
+
 // Config holds configuration for the Slave API server.
 type Config struct {
 	APIKey        string
@@ -113,6 +119,8 @@ func NewServer(cfg Config, r runner.AWGRunner) *Server {
 			mAdminURL := os.Getenv("MIERU_ADMIN_URL")
 			mTokenPath := os.Getenv("MIERU_TOKEN_PATH")
 			mConfigPath := os.Getenv("MIERU_CONFIG_PATH")
+			managedStart := os.Getenv("MIERU_MANAGED_START")
+			managedStart = strings.TrimSpace(managedStart)
 
 			if mServer != "" {
 				var err error
@@ -124,6 +132,7 @@ func NewServer(cfg Config, r runner.AWGRunner) *Server {
 					Server:         mServer,
 					Port:           mPort,
 					Transport:      mTransport,
+					ManagedStart:   strings.EqualFold(managedStart, "true") || managedStart == "1",
 				})
 				if err != nil {
 					log.Printf("[SLAVE] Warning: failed to init mieru store: %v", err)
@@ -466,13 +475,18 @@ func (s *Server) handleDeleteClient(w http.ResponseWriter, r *http.Request) {
 		_ = s.hysteria.RemoveUser(r.Context(), name)
 	}
 
+	var mieruErr error
 	if s.mieru != nil {
-		_ = s.mieru.RemoveUser(r.Context(), name)
+		mieruErr = s.mieru.RemoveUser(r.Context(), name)
 	}
 
 	if err := s.runner.RemoveClient(r.Context(), name); err != nil {
 		// If it was a hysteria or mieru user, removing from AWG runner might fail harmlessly
 		if s.hysteria != nil || s.mieru != nil {
+			if mieruErr != nil {
+				s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Mieru revocation not confirmed"})
+				return
+			}
 			s.writeJSON(w, http.StatusOK, models.GenericSuccessResponse{
 				Success: true,
 				Message: "Client successfully removed",
@@ -480,6 +494,11 @@ func (s *Server) handleDeleteClient(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+
+	if mieruErr != nil {
+		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Mieru revocation not confirmed"})
 		return
 	}
 
