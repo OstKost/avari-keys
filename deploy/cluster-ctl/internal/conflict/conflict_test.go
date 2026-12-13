@@ -80,6 +80,25 @@ func TestExpectedProtocolServicesMustBeRunning(t *testing.T) {
 	}
 }
 
+func TestManagementTransportDown(t *testing.T) {
+	engine := NewEngine("master", "stealth_quic", nil)
+	probeData := &probe.ProbeResult{
+		NodeID: "test-master",
+		Services: []probe.ServiceCheck{
+			{Name: "avari-s0-transport", Active: false, Status: "failed"},
+			{Name: "avari-s1-transport", Active: true, Status: "running"},
+		},
+	}
+
+	report := engine.Analyze(probeData)
+	if report.WarningCount != 1 || len(report.Issues) != 1 {
+		t.Fatalf("expected one management transport warning, got %d issues", len(report.Issues))
+	}
+	if report.Issues[0].Code != "management_transport_down" {
+		t.Fatalf("expected management_transport_down, got %s", report.Issues[0].Code)
+	}
+}
+
 func TestSubnetCollision(t *testing.T) {
 	engine := NewEngine("master", "stealth_quic", []string{"awg"})
 	probeData := &probe.ProbeResult{

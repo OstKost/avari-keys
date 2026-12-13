@@ -22,7 +22,67 @@ func (s *Server) handleListActiveNodes(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	if s.healthChecker != nil {
+		for i := range nodes {
+			online, latency, status, ok := s.healthChecker.GetNodeRuntimeStatus(nodes[i].ID)
+			if nodes[i].IsBlocked {
+				online = false
+				latency = 0
+			}
+			nodes[i].Online = online
+			nodes[i].LatencyMs = latency
+			nodes[i].ServerStatus = publicNodeStatus(nodes[i].IsBlocked, online, status, ok)
+		}
+	} else {
+		for i := range nodes {
+			nodes[i].ServerStatus = models.PublicNodeStatus{State: "unknown"}
+		}
+	}
 	s.writeJSON(w, http.StatusOK, nodes)
+}
+
+// publicNodeStatus converts internal monitor states into a sanitized public
+// status. It must not expose probe URLs, provider details or raw errors.
+func publicNodeStatus(blocked bool, online bool, status models.StatusDetail, ok bool) models.PublicNodeStatus {
+	if blocked {
+		return models.PublicNodeStatus{
+			State:  "blocked",
+			Reason: "Сервер временно недоступен для новых подключений",
+		}
+	}
+	if !ok {
+		if online {
+			return models.PublicNodeStatus{State: "online"}
+		}
+		return models.PublicNodeStatus{State: "unknown"}
+	}
+
+	out := models.PublicNodeStatus{}
+	if !status.CheckedAt.IsZero() {
+		checkedAt := status.CheckedAt
+		out.CheckedAt = &checkedAt
+	}
+	switch status.State {
+	case "green":
+		if online {
+			out.State = "online"
+		} else {
+			out.State = "offline"
+			out.Reason = "Сервер не отвечает"
+		}
+	case "yellow":
+		out.State = "degraded"
+		out.Reason = "Сервер работает с ограничениями"
+	case "red":
+		out.State = "offline"
+		out.Reason = "Сервер временно недоступен"
+	case "blocked":
+		out.State = "blocked"
+		out.Reason = "Сервер временно недоступен для новых подключений"
+	default:
+		out.State = "unknown"
+	}
+	return out
 }
 
 func (s *Server) handleGetTelegramProxies(w http.ResponseWriter, r *http.Request) {

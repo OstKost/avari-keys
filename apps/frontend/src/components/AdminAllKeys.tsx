@@ -37,6 +37,8 @@ export function AdminAllKeys() {
   // Confirm delete modal state
   const [keyToDelete, setKeyToDelete] = useState<ClientConfigSummary | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [forceKeyToDelete, setForceKeyToDelete] = useState<ClientConfigSummary | null>(null);
+  const [isForceDeleting, setIsForceDeleting] = useState(false);
 
   const fetchNodes = async () => {
     try {
@@ -94,8 +96,31 @@ export function AdminAllKeys() {
       toast.error(err.message || 'Ошибка удаления ключа');
       setKeys(prevKeys);
       setTotalCount(prevTotal);
+      // The Master keeps the record when the Slave did not confirm the
+      // revoke. Admins can explicitly remove the stale local record.
+      if (/отозвать/i.test(String(err?.message || ''))) {
+        setForceKeyToDelete(target);
+      }
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const handleForceDelete = async () => {
+    if (!forceKeyToDelete) return;
+    const target = forceKeyToDelete;
+    try {
+      setIsForceDeleting(true);
+      await api.deleteKey(target.id, true);
+      setKeys((prev) => prev.filter((k) => k.id !== target.id));
+      setTotalCount((prev) => Math.max(0, prev - 1));
+      setForceKeyToDelete(null);
+      toast.success(`Локальная запись ключа «${target.device_name}» удалена. Профиль на сервере мог остаться.`);
+      fetchKeys(true);
+    } catch (err: any) {
+      toast.error(err.message || 'Ошибка принудительного удаления');
+    } finally {
+      setIsForceDeleting(false);
     }
   };
 
@@ -450,6 +475,29 @@ export function AdminAllKeys() {
               <p className="mt-2 text-sm text-[#A8B4B7]">
                 Устройство будет немедленно отключено от сервера и больше не сможет передавать зашифрованный трафик.
               </p>
+            </div>
+          )
+        }
+      />
+
+      {/* Force local deletion when the remote revoke failed */}
+      <ConfirmModal
+        isOpen={Boolean(forceKeyToDelete)}
+        title="Профиль на сервере мог остаться"
+        variant="warning"
+        confirmText="Удалить только локальную запись"
+        cancelText="Оставить ключ"
+        isLoading={isForceDeleting}
+        onConfirm={handleForceDelete}
+        onClose={() => setForceKeyToDelete(null)}
+        message={
+          forceKeyToDelete && (
+            <div>
+              Сервер не подтвердил отзыв ключа{' '}
+              <strong className="text-[#F2F0E8]">«{forceKeyToDelete.device_name}»</strong>. Если удалить
+              только локальную запись, сохранённая у пользователя конфигурация может продолжить
+              работать. Сначала повторите обычное удаление после восстановления сервера, и только
+              если это невозможно — удалите запись принудительно. Действие попадёт в аудит.
             </div>
           )
         }

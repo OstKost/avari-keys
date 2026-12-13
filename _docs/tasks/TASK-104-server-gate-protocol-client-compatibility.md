@@ -35,6 +35,33 @@
 
 Повторная проверка на S2 от 2026-11-30 подтвердила ограничение: Hysteria create/revoke через Slave API вернул `201/200`, но Server Gate v1.0.0 продолжает использовать собственный единый пароль, поэтому это не end-to-end проверка индивидуальной авторизации. VLESS Reality настроен и запущен через Gate API, однако создание клиента через Slave API вернуло `503`: ожидаемые Slave dedicated config/unit (`/etc/avari-vless/config.json`, `avari-vless.service`) не создаются Gate. Оба ограничения остаются открытыми; временных клиентов после smoke-проверки не осталось.
 
+Исправление на S2 от 2026-12-07: установлен опубликованный Server Gate v1.1.0
+(архив `sha256:5fac69e2…`, закреплён в `cluster-ctl`), у которого есть
+`/v1/capabilities` и per-user VLESS CRUD. Причина `503` была двойной. Сначала
+Slave получал `404` на `/v1/vless/clients` от Gate v1.0.0 и сообщал
+`vless_available=false`. После обновления Gate выяснилось, что
+`xray.service` через drop-in `10-donot_touch_single_conf.conf` загружал пустой
+`/usr/local/etc/xray/config.json` вместо Gate-конфигурации
+`/etc/xray/config.json`, поэтому порт 8443 не слушался. Добавлен drop-in
+`/etc/systemd/system/xray.service.d/20-avari-gate.conf`, возвращающий
+`ExecStart` на `/etc/xray/config.json`; Xray перезапущен, слушает 8443,
+`/health` возвращает `vless_available: true`. Проверка через Master API:
+создание VLESS-ключа вернуло `201` с `vless://` профилем, удаление — `200`;
+после удаления Gate `/v1/vless/clients` пуст, существующий безымянный клиент
+v1.0.0 сохранён. В Gate остаётся доработка: после применения конфигурации и в
+`status` проверять фактический `ExecStart`/listener, а не только
+`systemd_active`; автоматическая диагностика и защита от такого drift вынесены
+в [TASK-115](./TASK-115-vless-gate-xray-drift-diagnostics.md). Отдельно
+обнаружена несовместимость REALITY: Xray 26.11.9 (≥26.9.8) требует
+`X25519MLKEM768` в ClientHello, из-за чего sing-box 1.14.3/Shadowrocket не
+подключаются, а target `www.microsoft.com` не проходит аутентификацию на
+Xray 26.6.27. На S2 Xray откатан на 26.6.27, `dest`/`sni` переключены на
+`www.apple.com`; ключ пользователя проверен sing-box 1.14.3. Системная
+доработка вынесена в
+[TASK-116](./TASK-116-reality-xray-client-compatibility.md). Hysteria с
+индивидуальной авторизацией и миграция legacy VLESS по-прежнему не проверялись;
+публичный `commit` остаётся отключён.
+
 ## Локальные изменения Server Gate
 
 Добавлен HTTP auth hook с фиксированным loopback URL и сохранением неизвестных полей Hysteria YAML; повторное применение не заменяет hook паролем. В Gate добавлены VLESS client CRUD, отдельные UUID, сохранение существующих клиентов и полей, проверка кандидата командой Xray до атомарной замены и восстановление прежнего файла при ошибке restart; старые клиенты без имени сохраняются, но не доступны по имени. Локальные race-тесты и HTTP contract тесты прошли с заглушками Xray/systemctl; проверка реальным Xray и полностью сквозной lifecycle остаются открытыми.

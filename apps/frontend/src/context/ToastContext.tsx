@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, X } from 'lucide-react';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
@@ -46,16 +46,21 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     [removeToast]
   );
 
-  const toast = {
-    success: (message: string, title?: string, duration?: number) =>
-      showToast(message, 'success', title, duration),
-    error: (message: string, title?: string, duration?: number) =>
-      showToast(message, 'error', title, duration),
-    warning: (message: string, title?: string, duration?: number) =>
-      showToast(message, 'warning', title, duration),
-    info: (message: string, title?: string, duration?: number) =>
-      showToast(message, 'info', title, duration),
-  };
+  const toast = useMemo(
+    () => ({
+      success: (message: string, title?: string, duration?: number) =>
+        showToast(message, 'success', title, duration),
+      error: (message: string, title?: string, duration?: number) =>
+        showToast(message, 'error', title, duration),
+      warning: (message: string, title?: string, duration?: number) =>
+        showToast(message, 'warning', title, duration),
+      info: (message: string, title?: string, duration?: number) =>
+        showToast(message, 'info', title, duration),
+    }),
+    [showToast]
+  );
+
+  const contextValue = useMemo(() => ({ showToast, toast }), [showToast, toast]);
 
   const getIcon = (type: ToastType) => {
     switch (type) {
@@ -86,7 +91,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <ToastContext.Provider value={{ showToast, toast }}>
+    <ToastContext.Provider value={contextValue}>
       {children}
 
       {/* Top-Right Toast Container */}

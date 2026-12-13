@@ -148,6 +148,28 @@ func (s *Server) handleAdminDeleteTorrentBlocklist(w http.ResponseWriter, r *htt
 	s.writeJSON(w, http.StatusOK, models.GenericSuccessResponse{Success: true, Message: "Blocklist entry removed"})
 }
 
+// Traffic fanout is bounded so one unreachable node cannot hold the admin
+// mutex for the full per-request timeout.
+const (
+	trafficSyncBudget  = 12 * time.Second
+	trafficNodeTimeout = 6 * time.Second
+)
+
+// nodeSyncSkipReason avoids waiting for a node that the background checker
+// already knows is blocked or unreachable.
+func (s *Server) nodeSyncSkipReason(n models.Node) string {
+	if n.IsBlocked {
+		return "узел заблокирован"
+	}
+	if s.healthChecker != nil {
+		online, _, _, ok := s.healthChecker.GetNodeRuntimeStatus(n.ID)
+		if ok && !online {
+			return "узел недоступен"
+		}
+	}
+	return ""
+}
+
 // fanoutTrafficPolicy applies the policy and current blocklist to every active node.
 func (s *Server) fanoutTrafficPolicy(ctx context.Context, mode models.TrafficPolicy) (applied, failed int, errs []string) {
 	domains, err := s.blocklistDomains(ctx)
@@ -160,19 +182,40 @@ func (s *Server) fanoutTrafficPolicy(ctx context.Context, mode models.TrafficPol
 		return 0, 1, []string{err.Error()}
 	}
 
+	syncCtx, cancel := context.WithTimeout(ctx, trafficSyncBudget)
+	defer cancel()
+
 	for _, n := range nodes {
 		if !n.IsActive {
 			continue
 		}
-		slaveCli := client.NewSlaveClient(n.APIURL, n.APIKey)
-		if err := slaveCli.ApplyFirewall(ctx, mode); err != nil {
+		if reason := s.nodeSyncSkipReason(n); reason != "" {
 			failed++
-			errs = append(errs, fmt.Sprintf("%s: %v", n.Name, err))
+			errs = append(errs, fmt.Sprintf("%s: %s, синхронизация отложена", n.Name, reason))
 			continue
 		}
-		if err := slaveCli.ApplyFirewallBlocklist(ctx, domains); err != nil {
+		if syncCtx.Err() != nil {
 			failed++
-			errs = append(errs, fmt.Sprintf("%s: %v", n.Name, err))
+			errs = append(errs, "общий бюджет синхронизации исчерпан")
+			break
+		}
+
+		nodeCtx, cancelNode := context.WithTimeout(syncCtx, trafficNodeTimeout)
+		slaveCli := client.NewSlaveClient(n.APIURL, n.APIKey)
+		firewallErr := slaveCli.ApplyFirewall(nodeCtx, mode)
+		var blocklistErr error
+		if firewallErr == nil {
+			blocklistErr = slaveCli.ApplyFirewallBlocklist(nodeCtx, domains)
+		}
+		cancelNode()
+		if firewallErr != nil {
+			failed++
+			errs = append(errs, fmt.Sprintf("%s: %v", n.Name, firewallErr))
+			continue
+		}
+		if blocklistErr != nil {
+			failed++
+			errs = append(errs, fmt.Sprintf("%s: %v", n.Name, blocklistErr))
 			continue
 		}
 		applied++
@@ -190,12 +233,26 @@ func (s *Server) refreshBlocklistOnNodes(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	syncCtx, cancel := context.WithTimeout(ctx, trafficSyncBudget)
+	defer cancel()
 	var failures []string
 	for _, n := range nodes {
-		if n.IsActive {
-			if err := client.NewSlaveClient(n.APIURL, n.APIKey).ApplyFirewallBlocklist(ctx, domains); err != nil {
-				failures = append(failures, fmt.Sprintf("%s: %v", n.Name, err))
-			}
+		if !n.IsActive {
+			continue
+		}
+		if reason := s.nodeSyncSkipReason(n); reason != "" {
+			failures = append(failures, fmt.Sprintf("%s: %s, синхронизация отложена", n.Name, reason))
+			continue
+		}
+		if syncCtx.Err() != nil {
+			failures = append(failures, "общий бюджет синхронизации исчерпан")
+			break
+		}
+		nodeCtx, cancelNode := context.WithTimeout(syncCtx, trafficNodeTimeout)
+		err := client.NewSlaveClient(n.APIURL, n.APIKey).ApplyFirewallBlocklist(nodeCtx, domains)
+		cancelNode()
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", n.Name, err))
 		}
 	}
 	if len(failures) > 0 {
@@ -249,8 +306,17 @@ func (s *Server) syncTrafficPolicy(ctx context.Context) {
 		return
 	}
 	_, _, failures := s.fanoutTrafficPolicy(ctx, mode)
-	if len(failures) > 0 {
-		slog.Warn("traffic policy sync failed", "errors", failures)
+	// Deferred synchronizations are already visible as a node outage in the
+	// monitor; do not repeat the same warning every 15 minutes.
+	hardFailures := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		if strings.Contains(failure, "синхронизация отложена") {
+			continue
+		}
+		hardFailures = append(hardFailures, failure)
+	}
+	if len(hardFailures) > 0 {
+		slog.Warn("traffic policy sync failed", "errors", hardFailures)
 	}
 }
 

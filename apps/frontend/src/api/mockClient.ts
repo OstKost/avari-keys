@@ -839,6 +839,13 @@ export const mockApi = {
       is_active: n.is_active,
       is_blocked: n.is_blocked,
       blocked_reason: n.blocked_reason,
+      online: Boolean(n.online && !n.is_blocked),
+      latency_ms: n.latency_ms,
+      server_status: {
+        state: n.is_blocked ? 'blocked' : n.online ? 'online' : 'offline',
+        reason: n.is_blocked ? n.blocked_reason : n.online ? undefined : 'Сервер не отвечает',
+        checked_at: n.server_status?.checked_at || new Date().toISOString(),
+      },
       created_at: n.created_at,
     }));
   },
@@ -1122,6 +1129,12 @@ bandwidth:
   },
 
   async getAdminNode(id: number): Promise<NodeDetailResponse> {
+    // Test-only failure hook for the admin session/polling regression.
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('avari_mock_fail_node') === String(id)) {
+      const calls = Number(localStorage.getItem('avari_mock_node_calls') || '0') + 1;
+      localStorage.setItem('avari_mock_node_calls', String(calls));
+      throw new Error('Unauthorized');
+    }
     const node = mockNodes.find((n) => n.id === id);
     if (!node) {
       throw new Error(`Node #${id} not found`);

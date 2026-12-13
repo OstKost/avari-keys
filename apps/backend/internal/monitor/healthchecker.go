@@ -1009,6 +1009,18 @@ func (h *HealthChecker) CheckAllNodes(ctx context.Context) ([]models.NodeWithSta
 	return res, nil
 }
 
+// GetNodeRuntimeStatus returns the last cached API and service status for a
+// node. The boolean result is false until the background checker has produced
+// at least one server sample.
+func (h *HealthChecker) GetNodeRuntimeStatus(id int64) (online bool, latencyMs int64, status models.StatusDetail, ok bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	online = h.nodeStates[id]
+	latencyMs = h.nodeLatencies[id]
+	status, ok = h.serverStatuses[id]
+	return
+}
+
 // GetNodeDetail returns complete runtime diagnostics, stats, egress and peers for a single node.
 func (h *HealthChecker) GetNodeDetail(ctx context.Context, id int64) (*models.NodeDetailResponse, error) {
 	if h.storage == nil {

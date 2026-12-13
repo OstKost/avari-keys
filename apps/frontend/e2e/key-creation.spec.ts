@@ -61,6 +61,30 @@ test.describe('Mobile-First VPN Key Creation Flow', () => {
     await expect(page.getByText(/Рекомендуемые приложения для/i).first()).toBeVisible();
   });
 
+  test('casual mode: lets the user pick a country/server and disables offline nodes', async ({ page }) => {
+    const createKeyBtn = page.getByRole('button', { name: /Создать ключ|Подключить устройство/i }).first();
+    await createKeyBtn.click();
+
+    // Country/server picker is part of the casual wizard.
+    await expect(page.getByText('2. Страна и сервер', { exact: true }).first()).toBeVisible();
+    const form = page.locator('form');
+    await expect(form.getByText('Авто (рекомендуется)').first()).toBeVisible();
+
+    // The blocked/offline mock node is visible but cannot be selected.
+    const offlineNode = form.getByRole('button', { name: /Прямой туннель S2/i }).first();
+    await expect(offlineNode).toBeVisible();
+    await expect(offlineNode).toBeDisabled();
+
+    // A healthy node can be selected and is used for the profile.
+    const healthyNode = form.getByRole('button', { name: /Каскад M0 \(Москва\) -> S4/i }).first();
+    await expect(healthyNode).toBeEnabled();
+    await healthyNode.click();
+
+    await page.locator('#device-name').first().fill('Picker Test');
+    await page.getByRole('button', { name: /Создать профиль/i }).first().click();
+    await expect(page.getByRole('button', { name: /Открыть в приложении/i })).toBeVisible({ timeout: 8000 });
+  });
+
   test('expert mode: opens modal, switches protocols, grays out incompatible servers and creates key', async ({ page }) => {
     // 1. Open Create Key Modal
     const createKeyBtn = page.getByRole('button', { name: /Создать ключ|Подключить устройство/i }).first();

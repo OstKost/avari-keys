@@ -89,3 +89,13 @@ iPhone 13, Pixel 5 и Desktop Chrome. `make check-ci` проверяет Go с
 `internal/master/translit.go`, `internal/client/slave_client.go`,
 `internal/runner/runner.go`, `internal/storage/sqlite.go`,
 `CreateKeyPage.tsx` и `TelegramMiniApp.tsx`.
+
+## Отдельная причина отказов на S2
+
+Диагностика 2026-12-13 показала, что часть отказов `POST /api/v1/keys` не
+связана с длиной или уникальностью имени: S2 был недоступен с M0/S0 по
+новому публичному адресу, Master ждал 35 секунд и возвращал `502`. Это
+сетевой сценарий и отсутствие health-gate, вынесенные в
+[TASK-120](./TASK-120-fail-closed-key-revoke-and-health-gate.md) и
+[TASK-123](./TASK-123-management-transport-resilience.md). Дефект длины и
+уникальности имён в этой задаче остаётся закрытым.
