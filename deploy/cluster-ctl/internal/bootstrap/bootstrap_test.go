@@ -100,6 +100,9 @@ func (e *protocolHealthExecutor) Run(ctx context.Context, command string) (strin
 		}
 		return last.output, last.err
 	}
+	if strings.Contains(command, "systemd-run --quiet") {
+		return "AVARI_FAIL2BAN existing_configuration", nil
+	}
 	if strings.Contains(command, "uname -s -m") {
 		return "Linux x86_64", nil
 	}
@@ -466,6 +469,9 @@ func TestProtocolHealthFailureStopsBeforeMasterRegistration(t *testing.T) {
 	}
 	if len(result.Steps) != 3 || result.Steps[2].Status != "failed" {
 		t.Fatalf("expected protocol verification to fail before registration step: %+v", result.Steps)
+	}
+	if e.healthCalls == 0 {
+		t.Fatal("expected protocol health checks to run")
 	}
 	for _, command := range e.commands {
 		if strings.Contains(command, "RegisterNode") || strings.Contains(command, "update-mode") {
