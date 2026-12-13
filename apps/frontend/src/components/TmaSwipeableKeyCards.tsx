@@ -355,11 +355,11 @@ export const TmaSwipeableKeyCards: React.FC<TmaSwipeableKeyCardsProps> = ({
                     ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/50 font-semibold shadow-sm shadow-cyan-500/10'
                     : 'bg-slate-900/80 text-slate-400 border border-slate-800/80 hover:text-slate-300'
                 }`}
-                aria-label={`Выбрать ${k.client_name || k.device_name}`}
+                aria-label={`Выбрать ${k.device_name || k.client_name}`}
                 aria-current={isCurrent ? 'true' : undefined}
               >
                 <span>{getCountryFlag(k.node_country_code || 'NLD')}</span>
-                <span>{k.client_name || k.device_name}</span>
+                <span>{k.device_name || k.client_name}</span>
               </button>
             );
           })}
@@ -386,7 +386,7 @@ export const TmaSwipeableKeyCards: React.FC<TmaSwipeableKeyCardsProps> = ({
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
                 <span className="text-xl">{getCountryFlag(card2Key.node_country_code || 'NLD')}</span>
-                <span className="text-sm font-bold text-slate-300">{card2Key.client_name || card2Key.device_name}</span>
+                <span className="text-sm font-bold text-slate-300">{card2Key.device_name || card2Key.client_name}</span>
               </div>
             </div>
             <div className="h-56 bg-slate-950/40 rounded-2xl border border-slate-800/40 flex items-center justify-center text-slate-600 text-xs">
@@ -415,7 +415,7 @@ export const TmaSwipeableKeyCards: React.FC<TmaSwipeableKeyCardsProps> = ({
                 <span className="text-xl">{getCountryFlag(card1Key.node_country_code || 'NLD')}</span>
                 <div>
                   <div className="text-sm font-bold text-white">
-                    {card1Key.client_name || card1Key.device_name}
+                    {card1Key.device_name || card1Key.client_name}
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {formatCountry(card1Key.node_country_code || 'NLD')} • {card1Key.node_name || 'Кластер'}
@@ -448,7 +448,7 @@ export const TmaSwipeableKeyCards: React.FC<TmaSwipeableKeyCardsProps> = ({
             onPointerCancel={handlePointerCancel}
             role="group"
             aria-roledescription="slide"
-            aria-label={`${currentIndex + 1} из ${keys.length}: ${activeKey.client_name || activeKey.device_name}`}
+            aria-label={`${currentIndex + 1} из ${keys.length}: ${activeKey.device_name || activeKey.client_name}`}
             className="relative w-full rounded-3xl bg-slate-900/95 border border-slate-700/80 p-4 space-y-3 shadow-[0_16px_36px_rgba(0,0,0,0.65)] backdrop-blur-md cursor-grab active:cursor-grabbing select-none"
             style={{
               touchAction: 'pan-y',
@@ -494,7 +494,7 @@ export const TmaSwipeableKeyCards: React.FC<TmaSwipeableKeyCardsProps> = ({
                 </span>
                 <div>
                   <div className="text-sm font-bold text-white flex items-center gap-1.5">
-                    <span>{activeKey.client_name || activeKey.device_name}</span>
+                    <span>{activeKey.device_name || activeKey.client_name}</span>
                   </div>
                   <div className="text-xs text-slate-400">
                     {formatCountry(activeKey.node_country_code || 'NLD')} • {activeKey.node_name || 'Кластер'}

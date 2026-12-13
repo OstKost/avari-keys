@@ -238,7 +238,9 @@ func (c *SlaveClient) createClient(ctx context.Context, clientName string, psk b
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
 		var errResp map[string]string
 		_ = json.NewDecoder(resp.Body).Decode(&errResp)
-		return nil, fmt.Errorf("slave create client failed with status %d: %s", resp.StatusCode, errResp["error"])
+		return nil, responseStatusError{
+			code: resp.StatusCode, message: fmt.Sprintf("slave create client failed with status %d: %s", resp.StatusCode, errResp["error"]),
+		}
 	}
 
 	var res models.ClientResponse

@@ -18,8 +18,18 @@ import (
 
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 	"golang.org/x/crypto/bcrypt"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
+
+const clientConfigNameExists = `SELECT 1 FROM client_configs WHERE user_id = ? AND device_name = ? COLLATE key_device_name`
+
+var ErrClientConfigNameTaken = errors.New("client config name already exists")
+
+func init() {
+	sqlite.MustRegisterCollationUtf8("key_device_name", func(left, right string) int {
+		return strings.Compare(strings.ToLower(strings.TrimSpace(left)), strings.ToLower(strings.TrimSpace(right)))
+	})
+}
 
 // Storage wraps the SQLite database.
 type Storage struct {
@@ -1152,6 +1162,12 @@ func (s *Storage) DeleteNode(ctx context.Context, id int64) error {
 }
 
 // ClientConfig methods
+func (s *Storage) ClientConfigNameTaken(ctx context.Context, userID int64, deviceName string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (`+clientConfigNameExists+`)`, userID, deviceName).Scan(&exists)
+	return exists, err
+}
+
 func (s *Storage) CreateClientConfig(ctx context.Context, userID, nodeID int64, clientName, deviceName string, extra ...string) (*models.ClientConfig, error) {
 	pubKey := ""
 	allocIP := ""
@@ -1166,15 +1182,23 @@ func (s *Storage) CreateClientConfig(ctx context.Context, userID, nodeID int64, 
 		proto = strings.TrimSpace(extra[2])
 	}
 
-	res, err := s.db.ExecContext(ctx, `
+	config := models.ClientConfig{
+		UserID: userID, NodeID: nodeID, ClientName: clientName, DeviceName: deviceName,
+		PublicKey: pubKey, AllocatedIP: allocIP, Protocol: proto,
+	}
+	err := s.db.QueryRowContext(ctx, `
 		INSERT INTO client_configs (user_id, node_id, client_name, device_name, public_key, allocated_ip, protocol)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-	`, userID, nodeID, clientName, deviceName, pubKey, allocIP, proto)
+		SELECT ?, ?, ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (`+clientConfigNameExists+`)
+		RETURNING id, created_at
+	`, userID, nodeID, clientName, deviceName, pubKey, allocIP, proto, userID, deviceName).Scan(&config.ID, &config.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrClientConfigNameTaken
+	}
 	if err != nil {
 		return nil, err
 	}
-	id, _ := res.LastInsertId()
-	return s.GetClientConfigByID(ctx, id)
+	return &config, nil
 }
 
 func (s *Storage) UpdateClientConfigPublicKey(ctx context.Context, id int64, publicKey, allocatedIP string) error {

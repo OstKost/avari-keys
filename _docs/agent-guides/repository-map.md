@@ -1,12 +1,14 @@
-## 4. Карта репозитория
+# Карта репозитория
 
 ```text
 avari-keys-mvp/
-├── .agents/                    # Локальные скиллы по ролям
+├── .agents/                    # Локальные проектные скиллы
 │   └── skills/
-│       ├── orchestrator/       # Скилл оркестратора (планирование, Gitflow, релизы)
+│       ├── orchestrator/       # Планирование задач и Gitflow
 │       ├── developer/          # Скилл разработчика (Go, React, mockClient, тесты)
-│       └── qa-tester/          # Скилл тестировщика (go test, vet, build-linux)
+│       ├── qa-tester/          # Локальные проверки и диагностика CI
+│       ├── playwright/         # Браузерные проверки
+│       └── release/            # Предварительный просмотр и выпуск
 ├── apps/
 │   ├── backend/                # Go 1.22+ backend (Zero CGo, CGO_ENABLED=0)
 │   │   ├── cmd/

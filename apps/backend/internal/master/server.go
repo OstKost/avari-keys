@@ -55,6 +55,7 @@ type Server struct {
 	dashCache       dashboardCache
 	trafficMu       sync.Mutex
 	updateMu        sync.Mutex
+	keyCreateMu     [64]sync.Mutex
 	trafficCancel   context.CancelFunc
 	trafficDone     chan struct{}
 	authLimiter     *IPRateLimiter

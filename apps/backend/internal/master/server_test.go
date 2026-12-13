@@ -1772,9 +1772,9 @@ func TestMieruKeyCreationAndCyrillicTransliteration(t *testing.T) {
 	if createdKey["protocol"] != "mieru" {
 		t.Fatalf("expected protocol 'mieru', got %v", createdKey["protocol"])
 	}
-	// Check transliterated device name and sanitized client name
-	if createdKey["device_name"] != "Rabochiy Ayfon Forve" {
-		t.Fatalf("expected transliterated device_name 'Rabochiy Ayfon Forve', got: %v", createdKey["device_name"])
+	// Keep the display name and transliterate the internal client name.
+	if createdKey["device_name"] != "Рабочий Айфон Forve" {
+		t.Fatalf("expected unchanged display name, got: %v", createdKey["device_name"])
 	}
 	if !strings.Contains(createdKey["client_name"].(string), "Rabochiy_Ayfon_Forve") {
 		t.Fatalf("expected client_name with transliterated device, got: %v", createdKey["client_name"])

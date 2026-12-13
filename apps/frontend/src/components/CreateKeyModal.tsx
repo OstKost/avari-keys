@@ -17,7 +17,8 @@ import {
   AlertTriangle,
   Maximize2,
 } from 'lucide-react';
-import { User, NodePublic, ProtocolType } from '../types';
+import { ClientConfigSummary, User, NodePublic, ProtocolType } from '../types';
+import { DEVICE_NAME_TEMPLATES, KeyNameConflictError, MAX_KEY_NAME_LENGTH, keyNameSuggestions, normalizeKeyName } from '../utils/keyNames';
 import { formatNodeRouting, getCountryFlag } from '../utils/country';
 import { MascotModalCompanion, MascotFaqModal } from './MascotAssistant';
 import {
@@ -28,6 +29,7 @@ import {
 
 interface Props {
   nodes: NodePublic[];
+  keys: ClientConfigSummary[];
   currentUser?: User | null;
   onClose: () => void;
   onCreate: (nodeId: number, deviceName: string, psk: boolean, protocol?: ProtocolType) => Promise<void>;
@@ -207,9 +209,7 @@ export function getProtocolDisplayName(proto: ProtocolType): string {
   return meta ? meta.title : proto.toUpperCase();
 }
 
-const DEVICE_SUGGESTIONS = ['iPhone', 'Android', 'MacBook', 'Windows', 'Роутер'];
-
-export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props) {
+export function CreateKeyModal({ nodes, keys, currentUser, onClose, onCreate }: Props) {
   const safeNodes = Array.isArray(nodes) ? nodes : [];
   const isUserProOrAdmin = Boolean(currentUser?.is_pro || currentUser?.role === 'admin');
   const detectedOS = useMemo(() => detectUserOS(), []);
@@ -325,10 +325,18 @@ export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props)
     findBestNode(initialProto, mode === 'casual' ? 'direct' : undefined)
   );
 
-  const [deviceName, setDeviceName] = useState<string>(mobileOS || 'Моё устройство');
+  const [editedName, setDeviceName] = useState<string | null>(null);
   const [psk, setPsk] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const occupiedNames = new Set(keys.map((key) => normalizeKeyName(key.device_name)));
+  const deviceName = editedName ?? keyNameSuggestions([mobileOS || 'Моё устройство'], occupiedNames)[0];
+  const nameSuggestions = keyNameSuggestions(
+    occupiedNames.has(normalizeKeyName(deviceName))
+      ? [deviceName.trim(), ...DEVICE_NAME_TEMPLATES]
+      : DEVICE_NAME_TEMPLATES,
+    occupiedNames,
+  );
   const [showFaq, setShowFaq] = useState(false);
   const [expandedNodeIds, setExpandedNodeIds] = useState<Record<number, boolean>>({});
   const [showPskInfo, setShowPskInfo] = useState(false);
@@ -359,7 +367,8 @@ export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props)
   };
 
   const handleDeviceNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setDeviceName(e.target.value.slice(0, 64));
+    setDeviceName(e.target.value);
+    setError(null);
   };
 
   const handleProtocolChange = (newProto: ProtocolType) => {
@@ -440,8 +449,12 @@ export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props)
       return;
     }
 
-    if (cleanName.length > 64) {
+    if (Array.from(cleanName).length > MAX_KEY_NAME_LENGTH) {
       setError('Название устройства должно быть не длиннее 64 символов');
+      return;
+    }
+    if (occupiedNames.has(normalizeKeyName(cleanName))) {
+      setError(new KeyNameConflictError().message);
       return;
     }
 
@@ -788,7 +801,6 @@ export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props)
                     placeholder="Например, iPhone или Ноутбук"
                     value={deviceName}
                     onChange={handleDeviceNameChange}
-                    maxLength={64}
                     className="w-full bg-[#0D222C] border border-[#1C3945] focus:border-[#D9B96E] rounded-xl px-3.5 py-2.5 sm:py-3 text-sm sm:text-base text-[#F2F0E8] placeholder-[#718187] focus:outline-none focus:ring-1 focus:ring-[#D9B96E]/50 transition shadow-inner"
                     required
                   />
@@ -796,7 +808,7 @@ export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props)
                   {/* Quick Suggestion Chips */}
                   <div className="flex items-center gap-1.5 flex-wrap mt-2">
                     <span className="text-[11px] text-[#718187] mr-1">Быстрый выбор:</span>
-                    {DEVICE_SUGGESTIONS.map((suggestion) => (
+                    {nameSuggestions.map((suggestion) => (
                       <button
                         key={suggestion}
                         type="button"
@@ -845,7 +857,6 @@ export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props)
                     placeholder="Например, iPhone или Ноутбук"
                     value={deviceName}
                     onChange={handleDeviceNameChange}
-                    maxLength={64}
                     className="w-full bg-[#0D222C] border border-[#1C3945] focus:border-[#D9B96E] rounded-xl px-3.5 py-2.5 sm:py-3 text-sm sm:text-base text-[#F2F0E8] placeholder-[#718187] focus:outline-none focus:ring-1 focus:ring-[#D9B96E]/50 transition shadow-inner"
                     required
                   />
@@ -853,7 +864,7 @@ export function CreateKeyModal({ nodes, currentUser, onClose, onCreate }: Props)
                   {/* Quick Suggestion Chips */}
                   <div className="flex items-center gap-1.5 flex-wrap mt-2">
                     <span className="text-[11px] text-[#718187] mr-1">Быстрый выбор:</span>
-                    {DEVICE_SUGGESTIONS.map((suggestion) => (
+                    {nameSuggestions.map((suggestion) => (
                       <button
                         key={suggestion}
                         type="button"

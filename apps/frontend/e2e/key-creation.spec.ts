@@ -187,4 +187,46 @@ test.describe('Mobile-First VPN Key Creation Flow', () => {
     await backBtn.click();
     await expect(page.getByRole('button', { name: /Подключить устройство/i }).first()).toBeVisible();
   });
+
+  test('occupied templates offer free, editable names', async ({ page }) => {
+    const open = page.getByRole('button', { name: /Подключить устройство/i }).first();
+    await open.click();
+    await page.getByRole('button', { name: 'iPhone', exact: true }).click();
+    await page.getByRole('button', { name: /Создать профиль/i }).click();
+    await expect(page.getByRole('heading', { name: 'iPhone', exact: true }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Закрыть', exact: true }).first().click();
+
+    await open.click();
+    await expect(page.getByRole('button', { name: 'iPhone', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'iPhone 2', exact: true })).toBeVisible();
+    await page.getByRole('button', { name: 'iPhone — рабочий', exact: true }).click();
+
+    const name = page.locator('#device-name');
+    await expect(name).toHaveValue('iPhone — рабочий');
+    await name.fill('IPHONE');
+    await page.getByRole('button', { name: /Создать профиль/i }).click();
+    await expect(page.getByText('У вас уже есть ключ с таким именем.', { exact: false })).toBeVisible();
+    await name.fill('iPhone — для поездок');
+    await page.getByRole('button', { name: /Создать профиль/i }).click();
+    await expect(page.getByRole('heading', { name: 'iPhone — для поездок', exact: true }).first()).toBeVisible();
+  });
+});
+
+test('Telegram Mini App suggests available suffixes after issuing a key', async ({ page }) => {
+  await page.goto('/tma');
+  await page.getByRole('button', { name: 'Ключи', exact: true }).click();
+  const start = page.getByRole('button', { name: /Создать (новый|первый) ключ/i });
+  await start.click();
+  await page.getByRole('button', { name: 'iPhone', exact: true }).click();
+  await page.getByRole('button', { name: 'Создать ключ', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Новый VPN-ключ' })).not.toBeVisible();
+  await expect(page.getByRole('button', { name: 'Выбрать iPhone', exact: true })).toBeVisible();
+
+  await start.click();
+  await expect(page.getByRole('button', { name: 'iPhone', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'iPhone — личный', exact: true }).click();
+  await expect(page.getByLabel('Имя устройства')).toHaveValue('iPhone — личный');
+  await page.getByLabel('Имя устройства').fill('iPhone');
+  await page.getByRole('button', { name: 'Создать ключ', exact: true }).click();
+  await expect(page.getByRole('alert')).toContainText('У вас уже есть ключ с таким именем');
 });

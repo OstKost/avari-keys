@@ -1,36 +1,24 @@
-## 7. Команды разработки и верификации (Checklist)
+# Разработка и проверки
 
-Перед коммитом или передачей задачи агент обязан выполнить верификацию:
+## Локальные проверки
 
-```bash
-# 1. Запуск всех тестов бэкенда (с проверкой race condition)
-make test
-# или: cd apps/backend && go test -v -race ./...
+Обязательные условия и момент полного прогона описаны в [AGENTS.md](../../AGENTS.md). Запускай `make check-ci` из корня. Цель в [Makefile](../../Makefile) объединяет проверки ниже. Для локализации сбоя их можно запустить по отдельности.
 
-# 2. Проверка линтером Go и Frontend
-make lint
-# или: cd apps/backend && go vet ./... && cd ../frontend && npm run lint
+- `make test` — Go-тесты бэкенда и `cluster-ctl` с `-race`.
+- `make lint` — статический анализ по правилам Makefile.
+- `make build-linux` — сборка Master и Slave с `CGO_ENABLED=0` под Linux `amd64` и `arm64`.
+- `make build-frontend` — проверка TypeScript и production-сборка SPA.
+- `python3 scripts/check_private_inventory.py` — проверка на утечки приватного инвентаря. Сканирование содержимого требует переданного инвентаря. Укажи в результате, если оно было пропущено.
 
-# 3. Проверка статической компиляции (Linux amd64/arm64, Zero CGO)
-make build-linux
-# или: cd apps/backend && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /dev/null ./cmd/master
+## GitHub Actions
 
-# 4. Проверка сборки фронтенда со строгой типизацией TypeScript
-cd apps/frontend && npm run build
+1. Сверь событие и ветку или тег с триггерами [CI/CD Pipeline](../../.github/workflows/ci-cd.yml). Для push найди запуск через `gh run list --workflow ci-cd.yml --event push --commit SHA` и сверь ref. Для PR проверь его текущий head SHA и запуски через `gh pr checks`.
+2. Дождись завершения нужного запуска командой `gh run watch RUN_ID --exit-status`. Если ожидаемый запуск пока отсутствует, дождись появления. Для ветки без push-триггера проверь CI связанного PR, если он открыт, и явно укажи отсутствие запуска, если CI не был запланирован.
+3. При сбое изучи `gh run view RUN_ID --log-failed`. Устрани причину в рамках задачи и проверь новую ревизию. При временной ошибке допустим повтор запуска. Для выпуска следуй процедуре [release](../../.agents/skills/release/SKILL.md).
 
-# 5. Проверка приватного инвентаря на отсутствие утечек боевых IP (Zero-Leakage)
-python3 scripts/check_private_inventory.py
+## Локальная разработка
 
-# 💡 Или единый запуск всех шагов CI перед коммитом / публикацией:
-make check-ci
-
-# 6. После git push ОБЯЗАТЕЛЬНО проверить статус удаленного GitHub Actions:
-gh run list --limit 3
-# Доклад пользователю разрешен ТОЛЬКО после получения зеленого статуса (success)!
-```
-
-### Локальное dev-окружение:
-- `make dev-ui-mock` — запуск фронтенда в чистом демо-режиме (без бэкенда) на `http://localhost:3000`.
-- `make dev-ui` — запуск фронтенда с проксированием к Master API на `:8080`.
-- `make dev-master` — запуск Master API (`:8080`, логин `Forve` / пароль `admin`).
-- `make dev-slave-mock` — запуск Slave API в Mock-режиме на порту `:8081`.
+- `make dev-ui-mock` запускает автономный UI на `localhost:3000`.
+- `make dev-ui` запускает UI с прокси к Master API на порту `8080`.
+- `make dev-master` запускает Master API на порту `8080` с локальным входом `Forve` / `admin`.
+- `make dev-slave-mock` запускает Slave на порту `8081` с Mock Runner.
