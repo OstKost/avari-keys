@@ -1042,6 +1042,15 @@ func TestVlessGateCompatibilityRequiresCapabilitiesAndNoLegacy(t *testing.T) {
 	if err := run(); err == nil {
 		t.Fatal("legacy configuration ignored")
 	}
+	if err := os.Remove(legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "missing-config"), legacy); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil {
+		t.Fatal("dangling legacy config symlink must prevent Gate provisioning")
+	}
 }
 
 func TestNewVlessGateConfigRequiresDigestAndCreatesNoCredential(t *testing.T) {

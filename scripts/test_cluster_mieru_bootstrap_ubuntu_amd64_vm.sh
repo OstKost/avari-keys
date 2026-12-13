@@ -6,12 +6,14 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 QEMU="/opt/homebrew/bin/qemu-system-x86_64"
 QEMU_IMG="/opt/homebrew/bin/qemu-img"
-BASE="/tmp/avari-ubuntu-noble-amd64-20260911.img"
+BASE="${AVARI_UBUNTU_AMD64_BASE:-/tmp/avari-ubuntu-noble-amd64-20260911.img}"
 BASE_SHA="612b2c0cc1bc413a6cb8c38fd611794caf0f2b436c50013d8b3794db12ad7354"
-GATE="/tmp/avari-task099-gate-local-linux-amd64.tar.gz"
-GATE_SHA="b167520e94a92fb98c08c08db86120dd70a5ed717ecc9685c62a1e4fbdf40e19"
-MITA="/tmp/s2-mieru/mita_3.38.0_amd64.deb"
+GATE="${AVARI_GATE_ARCHIVE:-/tmp/avari-server-gate-v1.1.0.tar.gz}"
+GATE_SHA="5fac69e2e393eef9357b43be98634fda75d4936d2913ae6096c866d7a7c8e660"
+MITA="${AVARI_MITA_DEB:-/tmp/mita_3.38.0_amd64.deb}"
 MITA_SHA="5170555aace38f76862541587b632d61848bba12f2e845b057977c9f9257e59a"
+SLAVE="${AVARI_SLAVE_RELEASE:-/tmp/avari-slave-amd64}"
+SLAVE_SHA="ffe52c9ef66d02103679d6747be1af4e8f19edc31ae19da789ad5b151709b04d"
 MAC="52:54:00:99:08:52"
 TIMEOUT_SECONDS=1800
 MODE="--preflight"
@@ -22,8 +24,10 @@ usage() {
 Usage: scripts/test_cluster_mieru_bootstrap_ubuntu_amd64_vm.sh [--preflight|--run]
 
 --preflight  Check pinned local inputs and QEMU tools; do not build or boot.
---run        Verify the three supplied artifacts, build a local Slave ELF,
+--run        Verify Ubuntu, Gate v1.1.0, Mita 3.38.0 and Slave v1.18.3,
              create a private QEMU TCG overlay and run the disposable guest.
+             Set AVARI_UBUNTU_AMD64_BASE, AVARI_GATE_ARCHIVE, AVARI_MITA_DEB
+             and AVARI_SLAVE_RELEASE to override the local artifact paths.
 
 The guest checks empty-users fail-closed, then creates one temporary Mieru
 client only through the authenticated Slave API, tests Mita health and repeats
@@ -58,9 +62,9 @@ printf 'PREFLIGHT host=%s qemu=%s accel=tcg mac=%s network=restricted-user-no-ho
 sha_ok "$BASE_SHA" "$BASE"
 sha_ok "$GATE_SHA" "$GATE"
 sha_ok "$MITA_SHA" "$MITA"
+sha_ok "$SLAVE_SHA" "$SLAVE"
 [[ "$MODE" == --run ]] || { printf 'PREFLIGHT_ONLY=PASS VM_STARTED=no\n'; exit 0; }
 
-have go
 have timeout
 have python3
 have file
@@ -79,16 +83,15 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 mkdir -p "$WORK/seed" "$WORK/artifacts"
-(cd "$ROOT/apps/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$WORK/artifacts/avari-slave" ./cmd/slave)
-file "$WORK/artifacts/avari-slave" | grep -q 'ELF 64-bit LSB executable, x86-64' || fail "local Slave build is not Linux amd64 ELF"
-printf '%s\n' "$(shasum -a 256 "$WORK/artifacts/avari-slave" | awk '{print $1}')" > "$WORK/artifacts/slave.sha256"
+file "$SLAVE" | grep -q 'ELF 64-bit LSB executable, x86-64' || fail "Slave release is not Linux amd64 ELF"
+printf '%s\n' "$SLAVE_SHA" > "$WORK/artifacts/slave.sha256"
 cp "$GATE" "$WORK/artifacts/gatearchive.tgz"
 cp "$MITA" "$WORK/artifacts/mita.deb"
 printf '%s\n' "$GATE_SHA" > "$WORK/artifacts/gate.sha256"
 printf '%s\n' "$MITA_SHA" > "$WORK/artifacts/mita.sha256"
 cp "$ROOT/deploy/cluster-ctl/internal/bootstrap/testdata/mieru_provision.py" "$WORK/artifacts/mieru_provision.py"
 cp "$ROOT/scripts/test_cluster_mieru_bootstrap_linux_guest.py" "$WORK/artifacts/guest-smoke.py"
-cp "$WORK/artifacts/avari-slave" "$WORK/artifacts/slave-linux-amd64"
+cp "$SLAVE" "$WORK/artifacts/slave-linux-amd64"
 
 cat > "$WORK/seed/meta-data" <<'EOF'
 instance-id: avari-task099-mieru-smoke
@@ -143,8 +146,7 @@ for pair in "gate.sha256:gatearchive.tgz" "mita.sha256:mita.deb" "slave.sha256:s
   [[ "$expected" =~ ^[0-9a-f]{64}$ && "$actual" == "$expected" ]] || { echo "FAIL guest digest $file"; exit 1; }
   echo "PASS GUEST_SHA256 file=$file sha256=$actual"
 done
-[[ "$(cat "$ART/gate.sha256")" == b167520e94a92fb98c08c08db86120dd70a5ed717ecc9685c62a1e4fbdf40e19 ]] || { echo "FAIL unexpected Gate digest"; exit 1; }
-[[ "$(cat "$ART/mita.sha256")" == 5170555aace38f76862541587b632d61848bba12f2e845b057977c9f9257e59a ]] || { echo "FAIL unexpected Mita digest"; exit 1; }
+echo "ARTIFACT_VERSIONS gate=v1.1.0 mita=v3.38.0 slave=v1.18.3"
 
 mkdir -p /etc/mita /etc/avari-keys /opt/avari-keys/mieru
 cat > /etc/mita/server_config.json <<'JSON'
@@ -186,7 +188,6 @@ cat > /etc/systemd/system/avari-slave-mieru-smoke.service <<'UNIT'
 [Unit]
 Description=Disposable TASK-099 Mieru Smoke Slave
 After=network.target avari-server-gate.service
-Requires=avari-server-gate.service
 
 [Service]
 Type=simple
@@ -208,8 +209,24 @@ for _ in $(seq 1 60); do
   sleep 1
 done
 [[ "$ready" == 1 ]] || { echo "FAIL disposable Slave health never became ready"; systemctl status avari-slave-mieru-smoke.service --no-pager || true; exit 1; }
-echo "PASS isolated Gate, packaged Mita and local Slave are ready"
+echo "PASS isolated Gate, packaged Mita and released Slave are ready"
 python3 "$ART/guest-smoke.py" --provision-script "$ART/mieru_provision.py"
+systemctl stop avari-server-gate.service
+python3 - <<'PY'
+import json, urllib.error, urllib.request
+try:
+    urllib.request.urlopen("http://127.0.0.1:9081/v1/status", timeout=5).close()
+except urllib.error.HTTPError:
+    raise SystemExit("FAIL Gate API is still listening")
+except urllib.error.URLError:
+    pass
+else:
+    raise SystemExit("FAIL Gate API remains available")
+with urllib.request.urlopen("http://127.0.0.1:8081/health", timeout=5) as response:
+    if json.load(response).get("mieru_available", False) is not False:
+        raise SystemExit("FAIL Slave reported Mieru available while Gate API was down")
+print("MIERU_HEALTH=PASS gate_api=unreachable slave_mieru_available=false")
+PY
 echo "MIERU_GUEST_SMOKE=PASS"
 GUEST
 chmod 0755 "$WORK/artifacts/guest-runner.sh"

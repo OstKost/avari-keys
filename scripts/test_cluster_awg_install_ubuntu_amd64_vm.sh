@@ -4,9 +4,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 QEMU=/opt/homebrew/bin/qemu-system-x86_64
 QEMU_IMG=/opt/homebrew/bin/qemu-img
-BASE=/tmp/avari-ubuntu-noble-amd64-20260911.img
+BASE="${AVARI_UBUNTU_AMD64_BASE:-/tmp/avari-ubuntu-noble-amd64-20260911.img}"
 BASE_SHA=612b2c0cc1bc413a6cb8c38fd611794caf0f2b436c50013d8b3794db12ad7354
-INSTALLER=/tmp/avari-task099-awg-v6.4.0.install_amneziawg_en.sh
+INSTALLER="${AVARI_AWG_INSTALLER:-/tmp/avari-task099-awg-v6.4.0.install_amneziawg_en.sh}"
 INSTALLER_SHA=c603b0f338bd8565d4bb81c3f09a6a40adc3849ccb0a25ce9aae75b771d45054
 MAC=52:54:00:99:08:56
 MODE=--preflight
@@ -18,7 +18,7 @@ usage() {
 Usage: scripts/test_cluster_awg_install_ubuntu_amd64_vm.sh [--preflight|--run|--resume WORKDIR]
 
 Preflight verifies the pinned Ubuntu base and upstream v6.4.0 installer.
-Run creates a private QCOW2 overlay, builds a Linux amd64 Slave artifact and
+Run creates a private 12 GiB QCOW2 overlay, builds a Linux amd64 Slave artifact and
 boots an Ubuntu 24 guest with no host forwarding and FQDN-allowlisted egress. The guest runs the
 real pinned installer with classic_awg port 443 and --no-reboot; exit 75 is
 handled only by a separate bounded QEMU guest reboot. No Master registration
@@ -114,6 +114,8 @@ runcmd:
   - [ bash, -lc, "mkdir -p /mnt; grep -q '^LABEL=AWGART /mnt ' /etc/fstab || echo 'LABEL=AWGART /mnt iso9660 ro,nofail 0 0' >> /etc/fstab; mount -o ro LABEL=AWGART /mnt || { echo 'FAIL artifact ISO mount'; exit 1; }; systemctl daemon-reload; systemctl enable --now avari-awg-install-smoke.service" ]
 EOF
   "$QEMU_IMG" create -f qcow2 -F qcow2 -b "$BASE" "$WORK/overlay.qcow2" >/dev/null
+  # Leave room for the guest kernel upgrade, compiler and DKMS build.
+  "$QEMU_IMG" resize "$WORK/overlay.qcow2" 12G >/dev/null
   hdiutil makehybrid -iso -joliet -default-volume-name cidata -o "$WORK/seed.iso" "$WORK/seed" >/dev/null
   hdiutil makehybrid -iso -joliet -default-volume-name AWGART -o "$WORK/artifacts.iso" "$WORK/artifacts" >/dev/null
   printf 'PASS SLAVE_ARTIFACT sha256=%s\n' "$(cat "$WORK/artifacts/slave.sha256")"
