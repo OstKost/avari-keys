@@ -12,6 +12,34 @@ import { Tooltip } from './Tooltip';
 
 type ProbeCheckItem = NetworkProbe['checks'][number];
 
+export function NodeAPIStatus({ status }: { status?: AdminNode['api_status'] }) {
+  const labels = {
+    available: 'Доступен',
+    backup: 'Через резерв',
+    unavailable: 'Недоступен',
+    unknown: 'Нет свежих данных',
+    blocked: 'Заблокирован',
+  };
+  const reasons = {
+    tls: 'Ошибка TLS',
+    authorization: 'Ошибка авторизации',
+    timeout: 'Тайм-аут',
+    network: 'Ошибка сети',
+    http: 'Ошибка HTTP',
+    invalid_response: 'Некорректный ответ',
+  };
+  const checkedAt = status?.checked_at;
+  return (
+    <div className="text-xs text-[#A8B4B7]">
+      API: {labels[status?.state ?? 'unknown']}
+      {status?.category && ` · ${reasons[status.category]}`}
+      {checkedAt && !checkedAt.startsWith('0001-') && (
+        <> · <time dateTime={checkedAt}>{new Date(checkedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</time></>
+      )}
+    </div>
+  );
+}
+
 export interface StructuredCheckItem {
   id: string;
   source: string;

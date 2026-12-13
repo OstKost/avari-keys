@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Disposable Linux guest smoke for TASK-099 Mieru cold-start behavior.
+"""Disposable Linux guest smoke for TASK-099 Mieru managed cold start.
 
 Run only in a fresh throwaway Ubuntu guest with verified Server Gate/Mita and
 the isolated avari-slave service already installed. This script uses the exact
-provision helper embedded by cluster-ctl and creates one temporary account via
-the authenticated Slave API; it never creates or registers a Master account.
+provision helper embedded by cluster-ctl, then creates and revokes credentials
+through the authenticated Slave API. The full Master API path is covered by
+scripts/test_cluster_mieru_bootstrap_ubuntu_amd64_vm.sh; this smoke stays
+Slave-only and never registers a Master node.
 """
 
 import argparse
@@ -20,13 +22,15 @@ import urllib.parse
 import urllib.request
 
 
-def request_json(url, *, headers=None, body=None, timeout=5):
+def request_json(url, *, headers=None, body=None, method=None, timeout=5):
     data = None if body is None else json.dumps(body).encode()
+    if method is None:
+        method = "GET" if body is None else "POST"
     request = urllib.request.Request(
         url,
         data=data,
         headers={"Content-Type": "application/json", **(headers or {})},
-        method="GET" if body is None else "POST",
+        method=method,
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
@@ -66,6 +70,24 @@ def gate_status(base, token):
     return gate_call(base, token, "GET", "/status")
 
 
+def assert_mieru_health(gate, token, slave, expected, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = gate_status(gate, token).get("mita", {})
+        _, health = request_json(slave + "/health", timeout=3)
+        listener = bool(subprocess.check_output(
+            ["ss", "-H", "-ltn", "( sport = :28443 )"], text=True
+        ).strip())
+        if (status.get("proxy_running") is expected
+                and health.get("mieru_available", False) is expected
+                and listener is expected):
+            state = str(expected).lower()
+            print(f"MIERU_HEALTH=PASS proxy_running={state} listener={state} slave_mieru_available={state}")
+            return
+        time.sleep(0.5)
+    raise RuntimeError(f"Gate proxy, TCP listener and Slave health did not converge to {expected}")
+
+
 def run_provision(script, timeout=240):
     return subprocess.run(
         [sys.executable, "-"],
@@ -75,6 +97,29 @@ def run_provision(script, timeout=240):
         timeout=timeout,
         check=False,
     )
+
+
+def create_and_revoke(slave, slave_key, gate, token, name, timeout):
+    status_code, _ = request_json(
+        slave + "/api/v1/clients",
+        headers={"X-API-Key": slave_key},
+        body={"name": name, "protocol": "mieru"},
+    )
+    if status_code != 201:
+        raise RuntimeError(f"authenticated Slave API Mieru create returned HTTP {status_code}")
+    assert_mieru_health(gate, token, slave, True, timeout)
+    users = gate_config(gate, token).get("users")
+    if not isinstance(users, list) or not any(user.get("name") == name for user in users if isinstance(user, dict)):
+        raise RuntimeError("the authorized test user is missing from Gate after Mita start")
+
+    path = "/api/v1/clients/" + urllib.parse.quote(name, safe="")
+    req = urllib.request.Request(slave + path, method="DELETE", headers={"X-API-Key": slave_key})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        if response.status != 200:
+            raise RuntimeError(f"test-user revoke returned HTTP {response.status}")
+    if gate_config(gate, token).get("users") not in (None, []):
+        raise RuntimeError("Gate still lists the test user after revoke")
+    assert_mieru_health(gate, token, slave, False, timeout)
 
 
 def main():
@@ -92,6 +137,8 @@ def main():
         raise RuntimeError("systemd is not running; this smoke requires a real disposable Ubuntu guest")
     if not args.provision_script.is_file():
         raise RuntimeError("embedded Mieru provision helper file is missing")
+    if read_env_value(args.slave_env_file, "MIERU_MANAGED_START").lower() not in ("1", "true"):
+        raise RuntimeError("Slave must run with MIERU_MANAGED_START=true for this smoke")
 
     token = pathlib.Path(args.gate_token_file).read_text(encoding="utf-8").strip()
     if not token:
@@ -99,83 +146,41 @@ def main():
     slave_key = read_env_value(args.slave_env_file, "SLAVE_API_KEY")
     if not slave_key:
         raise RuntimeError("Slave API key is empty")
-    script = args.provision_script
     gate = "http://127.0.0.1:9081/v1"
     slave = args.slave_url.rstrip("/")
 
     config = gate_config(gate, token)
     users = config.get("users")
     if users is not None and (not isinstance(users, list) or users):
-        raise RuntimeError("guest is not clean: Gate users must be an empty array before the zero-user case")
+        raise RuntimeError("guest is not clean: Gate users must be empty before the zero-user case")
     status = gate_status(gate, token).get("mita", {})
     if status.get("proxy_running") is not False:
         raise RuntimeError("guest is not clean: Mita must be stopped before the zero-user case")
+    assert_mieru_health(gate, token, slave, False, args.health_timeout)
 
-    # This is the exact Python source embedded and executed by cluster-ctl.
-    zero_user = run_provision(script)
-    if zero_user.returncode == 0 or b"registered user" not in zero_user.stdout:
-        raise RuntimeError("zero-user Mieru provision did not fail closed as expected")
-    after_empty_failure = gate_config(gate, token).get("users")
-    if after_empty_failure not in (None, []):
-        raise RuntimeError("zero-user failure created or changed Gate credentials")
+    # The exact Python source embedded and executed by cluster-ctl now reports
+    # an idle Mita without inventing a credential or starting an empty proxy.
+    zero_user = run_provision(args.provision_script)
+    if zero_user.returncode != 0 or b"mieru_awaiting_first_user" not in zero_user.stdout:
+        raise RuntimeError("zero-user provision did not report an idle Mita: "
+                           + zero_user.stdout.decode(errors="replace")[-500:])
+    if gate_config(gate, token).get("users") not in (None, []):
+        raise RuntimeError("zero-user provision created or changed Gate credentials")
     if gate_status(gate, token).get("mita", {}).get("proxy_running") is not False:
-        raise RuntimeError("zero-user failure unexpectedly started Mita")
-    print("EMPTY_USERS=EXPECTED_FAIL credentials_created=no")
-    print("MASTER_REGISTRATION=NOT_CALLED; failure occurs before cluster-ctl's Master step")
+        raise RuntimeError("zero-user provision unexpectedly started Mita")
+    print("EMPTY_USERS=AWAITING_FIRST_KEY credentials_created=no")
 
-    test_name = "task099-mieru-smoke-" + secrets.token_hex(5)
-    status_code, _ = request_json(
-        slave + "/api/v1/clients",
-        headers={"X-API-Key": slave_key},
-        body={"name": test_name, "protocol": "mieru"},
-    )
-    if status_code != 201:
-        raise RuntimeError(f"authenticated Slave API Mieru create returned HTTP {status_code}")
+    first = "task099-mieru-smoke-" + secrets.token_hex(5)
+    second = "task099-mieru-smoke-" + secrets.token_hex(5)
+    create_and_revoke(slave, slave_key, gate, token, first, args.health_timeout)
+    print("FIRST_KEY=PASS created_via_authenticated_Slave_API revoke_stopped_empty_proxy")
+    create_and_revoke(slave, slave_key, gate, token, second, args.health_timeout)
+    print("SECOND_KEY=PASS next_create_restarted_Mita revoke_stopped_again")
 
-    try:
-        provision = run_provision(script)
-        if provision.returncode != 0:
-            raise RuntimeError("seeded Mieru provision failed: " + provision.stdout.decode(errors="replace")[-500:])
-
-        deadline = time.monotonic() + args.health_timeout
-        while time.monotonic() < deadline:
-            status = gate_status(gate, token).get("mita", {})
-            try:
-                _, health = request_json(slave + "/health", timeout=3)
-            except Exception:
-                health = {}
-            if status.get("proxy_running") is True and health.get("mieru_available") is True:
-                break
-            time.sleep(0.5)
-        else:
-            raise RuntimeError("Mita did not become ready through Gate status and Slave /health")
-
-        after_start = gate_config(gate, token).get("users")
-        if not isinstance(after_start, list) or not any(user.get("name") == test_name for user in after_start if isinstance(user, dict)):
-            raise RuntimeError("the authorized test user is missing from Gate after Mita start")
-        count_after_start = len(after_start)
-
-        repeat = run_provision(script)
-        if repeat.returncode != 0:
-            raise RuntimeError("repeat Mieru provision failed: " + repeat.stdout.decode(errors="replace")[-500:])
-        after_repeat = gate_config(gate, token).get("users")
-        if after_repeat != after_start:
-            raise RuntimeError("repeat provisioning changed the Gate users list")
-        status = gate_status(gate, token).get("mita", {})
-        _, health = request_json(slave + "/health")
-        if status.get("proxy_running") is not True or health.get("mieru_available") is not True:
-            raise RuntimeError("Mita or Slave Mieru health regressed after repeat")
-        print(f"SEEDED_USER=created_via_authenticated_Slave_API users_preserved={count_after_start}")
-        print("MITA_START=PASS GATE_PROXY_RUNNING=true SLAVE_HEALTH_MIERU=true")
-        print("REPEAT=PASS users_unchanged=true")
-    finally:
-        # Revoke the one-time test user through the same authenticated API.
-        path = "/api/v1/clients/" + urllib.parse.quote(test_name, safe="") + "?protocol=mieru"
-        req = urllib.request.Request(slave + path, method="DELETE", headers={"X-API-Key": slave_key})
-        with urllib.request.urlopen(req, timeout=10) as response:
-            if response.status != 200:
-                raise RuntimeError(f"test-user revoke returned HTTP {response.status}")
-        print("CLEANUP=one_time_test_user_revoked credentials_not_logged=yes")
+    repeat = run_provision(args.provision_script)
+    if repeat.returncode != 0 or b"mieru_awaiting_first_user" not in repeat.stdout:
+        raise RuntimeError("repeat provision after revoke did not report an idle Mita")
+    print("REPEAT_PROVISION=PASS idle_users_unchanged")
 
 
 if __name__ == "__main__":

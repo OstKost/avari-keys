@@ -26,10 +26,10 @@
 | 📥 Backlog | 📝 To Do | ⚙️ In Progress | 🔍 In Review / Testing | ✅ Done |
 |---|---|---|---|---|
 | | | [TASK-085](./tasks/TASK-085-auto-update-release-monitoring.md), [TASK-091](./tasks/TASK-091-independent-slave-health.md) | [TASK-084](./tasks/TASK-084-torrent-traffic-policy.md), [TASK-076](./tasks/TASK-076-mini-app-hosting.md) | [TASK-098](./tasks/TASK-098-cluster-tui-orchestrator.md), [TASK-097](./tasks/TASK-097-create-key-page-and-cluster-split.md), [TASK-096](./tasks/TASK-096-casual-wizard-and-deep-links.md), [TASK-094](./tasks/TASK-094-flexible-server-port-profiles.md), [TASK-095](./tasks/TASK-095-slave-client-universal-fallback-and-s1-routing.md), [TASK-093](./tasks/TASK-093-tma-reigns-swipe-keys.md), [TASK-092](./tasks/TASK-092-mobile-first-key-creation-redesign.md), [TASK-090](./tasks/TASK-090-tunnel-control-plane-flapping-fix.md), [TASK-089](./tasks/TASK-089-blocked-servers-detection-and-concise-alerts.md), [TASK-088](./tasks/TASK-088-cascade-egress-recovery-and-concise-alerts.md), [TASK-087](./tasks/TASK-087-tma-cascade-check-auth-fix.md), [TASK-086](./tasks/TASK-086-cascade-egress-fast-probe-and-switcher-resilience.md), [TASK-083](./tasks/TASK-083-modular-architecture-documentation.md), [TASK-081](./tasks/TASK-081-structured-slog-and-audit-retention.md), [TASK-078](./tasks/TASK-078-master-backend-decomposition.md), [TASK-080](./tasks/TASK-080-cascade-egress-stall-watchdog.md), [TASK-079](./tasks/TASK-079-frontend-code-splitting.md), [TASK-077](./tasks/TASK-077-security-hardening.md), [TASK-082](./tasks/TASK-082-monthly-traffic-accounting.md) |
-| | | [TASK-099](./tasks/TASK-099-cluster-ctl-clean-node-bootstrap.md), [TASK-100](./tasks/TASK-100-slave-protocol-health-false-positive.md), [TASK-102](./tasks/TASK-102-network-probe-target-drift.md) | | [TASK-101](./tasks/TASK-101-mieru-user-sync.md) |
+| | | [TASK-099](./tasks/TASK-099-cluster-ctl-clean-node-bootstrap.md), [TASK-102](./tasks/TASK-102-network-probe-target-drift.md) | | [TASK-101](./tasks/TASK-101-mieru-user-sync.md) |
 | | | | | [TASK-103](./tasks/TASK-103-reconcile-s2-keys-after-rebuild.md) |
 | | | [TASK-104](./tasks/TASK-104-server-gate-protocol-client-compatibility.md) | | |
-| | | [TASK-105](./tasks/TASK-105-secure-idempotent-cluster-bootstrap.md) | | |
+| | | | | [TASK-105](./tasks/TASK-105-secure-idempotent-cluster-bootstrap.md), [TASK-100](./tasks/TASK-100-slave-protocol-health-false-positive.md) |
 | | | [TASK-106](./tasks/TASK-106-server-gate-openapi-drift.md) | | |
 | | | [TASK-107](./tasks/TASK-107-hysteria-caddy-certificate-renewal.md) | | |
 | | | [TASK-108](./tasks/TASK-108-slave-loopback-bind.md) | | |
@@ -37,7 +37,8 @@
 | | | | | [TASK-113](./tasks/TASK-113-release-skill.md) |
 | | | | | [TASK-114](./tasks/TASK-114-agent-onboarding.md) |
 | | | [TASK-112](./tasks/TASK-112-release-v1.18.2.md) | | |
-| | | [TASK-110](./tasks/TASK-110-private-inventory-node-replacement.md), [TASK-111](./tasks/TASK-111-post-deploy-panel-smoke.md) | | |
+| | | [TASK-110](./tasks/TASK-110-private-inventory-node-replacement.md) | | [TASK-111](./tasks/TASK-111-post-deploy-panel-smoke.md) |
+| | | [TASK-115](./tasks/TASK-115-vless-gate-xray-drift-diagnostics.md), [TASK-116](./tasks/TASK-116-reality-xray-client-compatibility.md) | | [TASK-117](./tasks/TASK-117-fail2ban-all-ports-vpn.md) |
 | | | | | [TASK-109](./tasks/TASK-109-egress-frozen-detection.md) |
 | | | | | [TASK-075](./tasks/TASK-075-vless-reality.md) |
 | | | | | [TASK-074](./tasks/TASK-074-cascade-egress-robust-multi-ip-probes-and-ui.md), [TASK-073](./tasks/TASK-073-mieru-protocol-integration-and-key-transliteration.md), [TASK-072](./tasks/TASK-072-ui-ux-polish.md), [TASK-071](./tasks/TASK-071-admin-mission-control-and-ux-overhaul.md), [TASK-070](./tasks/TASK-070-mobile-first-key-setup.md), [TASK-069](./tasks/TASK-069-tcp-udp-monitoring-split.md) |
@@ -79,14 +80,14 @@
 ## 📌 Список задач с кратким статусом
 
 - **[TASK-098](./tasks/TASK-098-cluster-tui-orchestrator.md)**: ✅ Автономный Go TUI/CLI оркестратор кластера Avari Keys (`avari-cluster-ctl`) в стилистике Gemini CLI и Claude Code: блочный псевдо-3D заголовок с TrueColor Avari-градиентом, Zero-to-hero bootstrap (Master, Slave, авто-регистрация в Master API), pre-flight conflict engine (сканирование коллизий портов 443 UDP/TCP, подсетей и процессов), двухпанельный аудит-дашборд и машиночитаемый JSON-отчет (`--check --json`) для ИИ-агентов. Пройдено изолированное тестирование между Docker-контейнерами (`scripts/test_cluster_containers.sh`).
-- **[TASK-099](./tasks/TASK-099-cluster-ctl-clean-node-bootstrap.md)**: ⚙️ Реализованы bootstrap AWG и Mieru, provisioning Hysteria/VLESS через совместимый Gate, проверка SHA и атомарная регистрация; остаются публикация совместимых компонентов и smoke на чистой ноде.
-- **[TASK-100](./tasks/TASK-100-slave-protocol-health-false-positive.md)**: ⚙️ Исходный код Mieru health сверяется с `proxy_running`, но чистая S2 на Slave v1.17.1 сообщала `mieru_available=true` при Gate `proxy_running=false`; нужно выпустить и проверить обновлённый binary.
+- **[TASK-099](./tasks/TASK-099-cluster-ctl-clean-node-bootstrap.md)**: ⚙️ Двухэтапная выдача первого Mieru-ключа через Master, отзыв и повторный bootstrap подтверждены в disposable Ubuntu VM; остаются публикация Slave с `MIERU_MANAGED_START` и полный bootstrap всех протоколов опубликованными артефактами.
+- **[TASK-100](./tasks/TASK-100-slave-protocol-health-false-positive.md)**: ✅ Реальный Mieru health подтверждён на опубликованном Slave v1.18.3 при остановленном и работающем Mita.
 - **[TASK-101](./tasks/TASK-101-mieru-user-sync.md)**: ✅ Mieru создание/отзыв подтверждаются Avari Server Gate API; на чистой S2 служба установлена через Gate и проверен Slave API create/revoke (`201/200`) без оставшегося тестового пользователя.
 - **[TASK-102](./tasks/TASK-102-network-probe-target-drift.md)**: ⚙️ Добавлен режим DNS-tracked targets без статического IP; приватные runtime inventories M0/S0 нужно обновить и проверить после переустановки.
 - **[TASK-103](./tasks/TASK-103-reconcile-s2-keys-after-rebuild.md)**: ✅ Потеря данных S2 осознанно принята; восстановление и перевыпуск прежних ключей не требуются.
 - **[TASK-104](./tasks/TASK-104-server-gate-protocol-client-compatibility.md)**: ⚙️ Реализованы Gate API и интеграция Slave для Hysteria/VLESS; подготовка миграции legacy доступна только для чтения, commit отключён до реализации блокировки и восстановления.
-- **[TASK-105](./tasks/TASK-105-secure-idempotent-cluster-bootstrap.md)**: ⚙️ Реализованы проверка SSH host key, передача секретов вне argv и атомарная регистрация; требуется сквозная проверка развёртывания.
-- **[TASK-106](./tasks/TASK-106-server-gate-openapi-drift.md)**: ⚙️ Схемы OpenAPI и сгенерированный Go-клиент проверены локально; требуется выпуск совместимого Gate и сквозная проверка.
+- **[TASK-105](./tasks/TASK-105-secure-idempotent-cluster-bootstrap.md)**: ✅ Строгий SSH, передача секретов через дескрипторы и атомарная регистрация с сохранением ID подтверждены тестами и прогоном Ubuntu.
+- **[TASK-106](./tasks/TASK-106-server-gate-openapi-drift.md)**: ⚙️ Локально в ветке Gate описаны все 37 операций с фактической матрицей ошибок и контрактным тестом на drift; требуется выпуск совместимого Gate и проверка на развёрнутом Linux.
 - **[TASK-107](./tasks/TASK-107-hysteria-caddy-certificate-renewal.md)**: ⚙️ Реализованы hook ротации сертификата и установка через cluster-ctl; остаётся проверка Caddy, systemd и QUIC на стенде.
 - **[TASK-108](./tasks/TASK-108-slave-loopback-bind.md)**: ⚙️ Slave учитывает SLAVE_HOST и по умолчанию слушает loopback; bootstrap проверяет конфигурацию, требуется проверка совместимого release binary на ноде.
 - **[TASK-097](./tasks/TASK-097-create-key-page-and-cluster-split.md)**: ✅ Выделенная страница создания ключа (`/keys/new` / `/create-key`), 4 продуктовых режима («Умный режим» со сплитом РФ/Европа, «Скорость», «Надежность», «Скрытность»), свайп-карусель Peek для мобильных устройств, предупреждающий алерт при отключении сплита, плавающий классификатор категории в Expert Mode (`Smart Classifier`), повторяемый скрипт настройки серверного сплит-туннеля на M0 (`scripts/setup_cascade_split.sh`) с атомарным ipset swap и таймером systemd, регламент сохранения ключей AmneziaWG без перевыпуска.

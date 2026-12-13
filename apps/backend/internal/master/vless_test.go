@@ -1,6 +1,7 @@
 package master_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -9,7 +10,9 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/auth"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 )
 
@@ -87,4 +90,78 @@ func TestVlessKeyLifecycle(t *testing.T) {
 	refuse.Store(false)
 	call("DELETE", path, "", 200)
 	call("GET", path, "", 404)
+}
+
+func TestCreateVlessReportsSafeReadinessReasonBeforeMutation(t *testing.T) {
+	server, _, store, cleanup := setupTestEnvironment(t)
+	defer cleanup()
+	admin, err := store.GetUserByUsername(t.Context(), "Forve")
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := auth.NewJWTManager("test-jwt-secret-xyz", time.Hour).GenerateToken(admin)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		reason, want models.VlessReason
+	}{
+		{models.VlessGateCapabilities, models.VlessGateCapabilities},
+		{models.VlessListener, models.VlessListener},
+		{"unexpected-fixture-secret", models.VlessSlaveHealth},
+		{"", models.VlessSlaveHealth},
+	} {
+		t.Run(string(tt.reason), func(t *testing.T) {
+			peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/health" || r.Header.Get("X-API-Key") != "fixture-token" {
+					t.Errorf("unexpected readiness request")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(models.HealthResponse{Status: "ok", VlessReason: tt.reason})
+			}))
+			defer peer.Close()
+			node, err := store.CreateNode(t.Context(), "VLESS fixture "+string(tt.reason), "direct", "NLD", "", peer.URL, "fixture-token", false, false, false, false, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := json.Marshal(models.CreateKeyRequest{NodeID: node.ID, DeviceName: "Device", Protocol: "vless"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/keys", bytes.NewReader(body))
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec := httptest.NewRecorder()
+			server.Handler().ServeHTTP(rec, req)
+			var response struct {
+				Reason models.VlessReason `json:"reason"`
+			}
+			if rec.Code != http.StatusServiceUnavailable || json.Unmarshal(rec.Body.Bytes(), &response) != nil || response.Reason != tt.want {
+				t.Fatalf("unexpected readiness response: %d %s", rec.Code, rec.Body.String())
+			}
+			req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/admin/nodes/%d/diagnose", node.ID), nil)
+			rec = httptest.NewRecorder()
+			server.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized {
+				t.Fatalf("diagnostic access without authentication: %d", rec.Code)
+			}
+			req.Header.Set("Authorization", "Bearer "+token)
+			rec = httptest.NewRecorder()
+			server.Handler().ServeHTTP(rec, req)
+			var diagnostic struct {
+				Enabled        bool               `json:"vless_enabled"`
+				Available      bool               `json:"vless_available"`
+				Reason         models.VlessReason `json:"vless_reason"`
+				Recommendation string             `json:"recommendation"`
+			}
+			if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &diagnostic) != nil ||
+				!diagnostic.Enabled || diagnostic.Available || diagnostic.Reason != tt.want || diagnostic.Recommendation == "" {
+				t.Fatalf("unexpected operator diagnostic: %d %s", rec.Code, rec.Body.String())
+			}
+			if strings.Contains(rec.Body.String(), "fixture-") || strings.Contains(rec.Body.String(), peer.URL) {
+				t.Fatal("operator diagnostic leaked upstream metadata")
+			}
+		})
+	}
 }

@@ -2,16 +2,41 @@ package models
 
 import "time"
 
+// VlessReason identifies a failed readiness stage without forwarding upstream data.
+type VlessReason string
+
+const (
+	VlessConfig                    VlessReason = "config"
+	VlessGateUnavailable           VlessReason = "gate_unavailable"
+	VlessGateToken                 VlessReason = "gate_token"
+	VlessGateCapabilities          VlessReason = "gate_capabilities"
+	VlessListener                  VlessReason = "listener"
+	VlessSlaveHealth               VlessReason = "slave_health"
+	VlessXrayVersionIncompatible   VlessReason = "xray_version_incompatible"
+	VlessRealityTargetIncompatible VlessReason = "reality_target_incompatible"
+)
+
+func (r VlessReason) Safe() VlessReason {
+	switch r {
+	case VlessConfig, VlessGateUnavailable, VlessGateToken, VlessGateCapabilities,
+		VlessListener, VlessSlaveHealth, VlessXrayVersionIncompatible, VlessRealityTargetIncompatible:
+		return r
+	default:
+		return VlessSlaveHealth
+	}
+}
+
 // HealthResponse represents system and service health status.
 type HealthResponse struct {
-	ViaBackup         bool   `json:"via_backup,omitempty"`
-	Status            string `json:"status"`
-	Service           string `json:"service"`
-	AWGAvailable      bool   `json:"awg_available"`
-	HysteriaAvailable bool   `json:"hysteria_available,omitempty"`
-	MieruAvailable    bool   `json:"mieru_available,omitempty"`
-	VlessAvailable    bool   `json:"vless_available,omitempty"`
-	Version           string `json:"version,omitempty"`
+	ViaBackup         bool        `json:"via_backup,omitempty"`
+	Status            string      `json:"status"`
+	Service           string      `json:"service"`
+	AWGAvailable      bool        `json:"awg_available"`
+	HysteriaAvailable bool        `json:"hysteria_available,omitempty"`
+	MieruAvailable    bool        `json:"mieru_available,omitempty"`
+	VlessAvailable    bool        `json:"vless_available,omitempty"`
+	VlessReason       VlessReason `json:"vless_reason,omitempty"`
+	Version           string      `json:"version,omitempty"`
 }
 
 // ClientCreateRequest payload for creating a client key.

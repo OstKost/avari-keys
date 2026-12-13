@@ -99,9 +99,12 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		health, err := slaveCli.CheckHealth(r.Context())
-		if err != nil || !health.VlessAvailable {
-			slog.Warn("key creation failed", "stage", "protocol_health", "node_id", node.ID, "protocol", proto)
-			s.writeJSON(w, 503, map[string]string{"error": "VLESS недоступен на ноде"})
+		if reason := vlessFailureReason(health, err); reason != "" {
+			slog.Warn("key creation failed", "stage", "protocol_health", "node_id", node.ID, "protocol", proto, "reason", reason)
+			s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"error":  "VLESS недоступен на ноде. Выберите другой сервер или обратитесь к администратору.",
+				"reason": string(reason),
+			})
 			return
 		}
 	} else if proto == "hysteria2" {
@@ -325,6 +328,12 @@ func (s *Server) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 
 	if err != nil && keyRecord.Protocol == "vless" {
 		s.writeJSON(w, 502, map[string]string{"error": "VLESS revoke failed"})
+		return
+	}
+	// Keep Mieru metadata until the node confirms removal, so a failed stop or
+	// Gate deletion stays visible and retryable instead of losing the key.
+	if err != nil && keyRecord.Protocol == "mieru" {
+		s.writeJSON(w, 502, map[string]string{"error": "Mieru revoke failed"})
 		return
 	}
 	if err := s.storage.DeleteClientConfig(r.Context(), id); err != nil {

@@ -38,14 +38,18 @@ func TestModePersistenceAndNotify(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return response([]byte(`{"tag_name":"v1.1.0"}`)), nil })}
-	if err = w.Check(context.Background()); err != nil || calls != 0 {
+	var releaseRequests int
+	w.client = &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		releaseRequests++
+		return response([]byte(`{"tag_name":"v1.1.0"}`)), nil
+	})}
+	if err = w.Check(context.Background()); err != nil || calls != 0 || releaseRequests != 0 {
 		t.Fatal("off checked or notified", err)
 	}
 	if err = w.SetMode(models.UpdateNotify); err != nil {
 		t.Fatal(err)
 	}
-	if err = w.Check(context.Background()); err != nil || calls != 1 {
+	if err = w.Check(context.Background()); err != nil || calls != 1 || releaseRequests != 1 {
 		t.Fatal("notification failed", err)
 	}
 	w2, err := NewWorker(cfg)

@@ -128,8 +128,9 @@ echo "PASS cluster-ctl --check --json completed without --apply; status=$PREFLIG
 export SSL_CERT_FILE="$G/master-test.crt"
 export HOME=/root
 export AVARI_SLAVE_BINARY=/mnt/avari-slave
-export AVARI_SLAVE_SHA256="$(cat /mnt/local-slave.sha256)"
-export AVARI_SERVER_GATE_SHA256="$GATE_SHA"
+if [[ "$GATE_CLASS" == LOCAL_STAGED_BUILD_NOT_RELEASE ]]; then
+  export AVARI_SERVER_GATE_SHA256="$GATE_SHA"
+fi
 exec 3<<<"$ADMIN_PASSWORD"
 set +e
 /mnt/avari-cluster-ctl --node-add --host "$GUEST_IP" \
