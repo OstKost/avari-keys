@@ -66,6 +66,24 @@ def gate_status(base, token):
     return gate_call(base, token, "GET", "/status")
 
 
+def assert_mieru_health(gate, token, slave, expected, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        status = gate_status(gate, token).get("mita", {})
+        _, health = request_json(slave + "/health", timeout=3)
+        listener = bool(subprocess.check_output(
+            ["ss", "-H", "-ltn", "( sport = :28443 )"], text=True
+        ).strip())
+        if (status.get("proxy_running") is expected
+                and health.get("mieru_available", False) is expected
+                and listener is expected):
+            state = str(expected).lower()
+            print(f"MIERU_HEALTH=PASS proxy_running={state} listener={state} slave_mieru_available={state}")
+            return
+        time.sleep(0.5)
+    raise RuntimeError(f"Gate proxy, TCP listener and Slave health did not converge to {expected}")
+
+
 def run_provision(script, timeout=240):
     return subprocess.run(
         [sys.executable, "-"],
@@ -110,6 +128,7 @@ def main():
     status = gate_status(gate, token).get("mita", {})
     if status.get("proxy_running") is not False:
         raise RuntimeError("guest is not clean: Mita must be stopped before the zero-user case")
+    assert_mieru_health(gate, token, slave, False, args.health_timeout)
 
     # This is the exact Python source embedded and executed by cluster-ctl.
     zero_user = run_provision(script)
@@ -137,18 +156,7 @@ def main():
         if provision.returncode != 0:
             raise RuntimeError("seeded Mieru provision failed: " + provision.stdout.decode(errors="replace")[-500:])
 
-        deadline = time.monotonic() + args.health_timeout
-        while time.monotonic() < deadline:
-            status = gate_status(gate, token).get("mita", {})
-            try:
-                _, health = request_json(slave + "/health", timeout=3)
-            except Exception:
-                health = {}
-            if status.get("proxy_running") is True and health.get("mieru_available") is True:
-                break
-            time.sleep(0.5)
-        else:
-            raise RuntimeError("Mita did not become ready through Gate status and Slave /health")
+        assert_mieru_health(gate, token, slave, True, args.health_timeout)
 
         after_start = gate_config(gate, token).get("users")
         if not isinstance(after_start, list) or not any(user.get("name") == test_name for user in after_start if isinstance(user, dict)):
@@ -175,7 +183,13 @@ def main():
         with urllib.request.urlopen(req, timeout=10) as response:
             if response.status != 200:
                 raise RuntimeError(f"test-user revoke returned HTTP {response.status}")
+        if gate_config(gate, token).get("users") not in (None, []):
+            raise RuntimeError("Gate still lists the test user after revoke")
         print("CLEANUP=one_time_test_user_revoked credentials_not_logged=yes")
+
+    assert_mieru_health(gate, token, slave, True, args.health_timeout)
+    gate_call(gate, token, "POST", "/service", {"action": "stop"})
+    assert_mieru_health(gate, token, slave, False, args.health_timeout)
 
 
 if __name__ == "__main__":

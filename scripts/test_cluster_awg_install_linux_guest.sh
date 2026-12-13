@@ -143,7 +143,7 @@ Acquire::http::Proxy "http://127.0.0.1:3128/";
 Acquire::https::Proxy "http://127.0.0.1:3128/";
 APT
 echo 'PASS EGRESS_POLICY direct=blocked proxy=FQDN-allowlist host-forwarding=disabled'
-ppa_dns="$(getent ahostsv4 ppa.launchpadcontent.net | awk 'NF && !ip {ip=$1} END {print ip}')"
+ppa_dns="$(getent ahostsv4 ppa.launchpadcontent.net | awk 'NF && !ip {ip=$1} END {print ip}' || true)"
 echo "AWG_DNS_PPA_IPV4=${ppa_dns:-unresolved}"
 
 kernel="$(uname -r)"

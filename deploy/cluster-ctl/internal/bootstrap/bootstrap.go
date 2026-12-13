@@ -229,10 +229,10 @@ const (
 	serverGateReleaseRepo = "OstKost/avari-server-gate"
 	serverGateAsset       = "avari-server-gate-linux-amd64.tar.gz"
 	serverGateSHA256      = "5fac69e2e393eef9357b43be98634fda75d4936d2913ae6096c866d7a7c8e660"
-	avariKeysReleaseTag   = "v1.17.1"
+	avariKeysReleaseTag   = "v1.18.3"
 	avariKeysReleaseRepo  = "OstKost/avari-keys"
 	avariSlaveAsset       = "avari-slave-amd64"
-	avariSlaveSHA256      = "eac2e1d4d86c988e68bf04b55f890258814c9840fdb01274b51855752013c96b"
+	avariSlaveSHA256      = "ffe52c9ef66d02103679d6747be1af4e8f19edc31ae19da789ad5b151709b04d"
 )
 
 func loadPinnedAsset(ctx context.Context, path, envName, repo, tag, assetName, expectedSHA string) ([]byte, error) {
@@ -713,7 +713,13 @@ func provisionHysteria(ctx context.Context, e Executor, cfg Config) error {
 
 const verifyVlessProvisionScript = `import hashlib, hmac, json, os, re, socket, sys, urllib.request
 opts = json.load(sys.stdin)
-if os.path.exists("/etc/avari-vless/config.json"):
+try:
+    os.lstat("/etc/avari-vless/config.json")
+except FileNotFoundError:
+    pass
+except OSError:
+    raise SystemExit("legacy VLESS configuration path could not be verified")
+else:
     raise SystemExit("legacy VLESS configuration exists; safe migration is required")
 with open("/etc/avari-server-gate/token", encoding="utf-8") as f: token = f.read().strip()
 if not token: raise SystemExit("Gate token unavailable")

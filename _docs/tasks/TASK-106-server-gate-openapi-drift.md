@@ -29,10 +29,10 @@
 ## Критерии готовности
 
 - [ ] OpenAPI описывает полный набор опубликованных runtime routes и их схемы.
-- [ ] Contract test сравнивает router и OpenAPI operations и падает при drift.
-- [ ] Из OpenAPI генерируется клиент, успешно вызывающий status/config/service operations без вывода секретов.
-- [ ] Ограничения client lifecycle для Hysteria 2 и VLESS согласованы с TASK-104 и явно отражены в контракте.
-- [ ] Smoke-проверка проходит на чистой Ubuntu 24 через Server Gate API.
+- [x] Contract test сравнивает router и OpenAPI operations и падает при drift.
+- [x] Из OpenAPI генерируется клиент, успешно вызывающий status/config/service operations без вывода секретов.
+- [x] Ограничения client lifecycle для Hysteria 2 и VLESS согласованы с TASK-104 и явно отражены в контракте.
+- [x] Smoke-проверка проходит на чистой Ubuntu 24 через Server Gate API.
 
 ## Результаты проверки
 
@@ -43,3 +43,7 @@
 Схемы ответов Hysteria, AWG, VLESS и export bundle уточнены по runtime DTO; status теперь включает все протоколы. Контрактные тесты сравнивают маршруты, bearer/401, связи ответов со схемами, наличие полей и типы Go DTO, проверяют ссылки и ключевые 404. Генерация клиента из OpenAPI и чистый Ubuntu smoke пока не выполнены.
 
 Клиент сгенерирован локально oapi-codegen v2.5.1 из OpenAPI, генерация воспроизводима через go generate; локальный тест вызывает через него status, config и service на тестовом Gate с bearer token. Новая версия Gate не опубликована; полная проверка сгенерированного клиента на развёрнутом Linux и проверка всех комбинаций ошибок остаются открытыми.
+
+Перепроверено 2026-12-13 на исходниках опубликованного тега Gate v1.1.0, commit `808723f58cc93c9ed345919edd47a3ec126bf35a`. В отдельной распакованной копии `go generate ./internal/gateclient` воспроизвёл `client.gen.go` байт в байт. `go test -race ./...` и тесты маршрутов, схем, ссылок, ответов, generated client и закрытого VLESS commit прошли. Сгенерированный клиент получил HTTP 200 для `GET /v1/status`, `GET /v1/config` и `POST /v1/service` на тестовом Gate. Полная матрица схем ошибок для каждой операции отдельно не подтверждалась.
+
+На чистой Ubuntu 24.04.5 amd64 smoke Mieru с выпущенным Gate v1.1.0 подтвердил `POST /v1/installation` и запуск через текущий Python provisioner. Во втором изолированном overlay Linux amd64 программа на сгенерированном Go-клиенте прочитала токен из root-only файла, вызвала `GET /v1/status`, `GET /v1/config` и остановила работавший Mita через `POST /v1/service`. Клиент получил HTTP 200 и разобрал типизированный JSON для всех трёх операций. В отчёт выведены коды и результат декодирования. Listener и Slave health подтвердили остановку. Подробности стенда в [TASK-100](./TASK-100-slave-protocol-health-false-positive.md).
