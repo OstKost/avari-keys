@@ -119,8 +119,7 @@ func NewServer(cfg Config, r runner.AWGRunner) *Server {
 			mAdminURL := os.Getenv("MIERU_ADMIN_URL")
 			mTokenPath := os.Getenv("MIERU_TOKEN_PATH")
 			mConfigPath := os.Getenv("MIERU_CONFIG_PATH")
-			managedStart := os.Getenv("MIERU_MANAGED_START")
-			managedStart = strings.TrimSpace(managedStart)
+			managedStart := strings.EqualFold(strings.TrimSpace(os.Getenv(ManagedStartEnv)), "true")
 
 			if mServer != "" {
 				var err error
@@ -132,7 +131,7 @@ func NewServer(cfg Config, r runner.AWGRunner) *Server {
 					Server:         mServer,
 					Port:           mPort,
 					Transport:      mTransport,
-					ManagedStart:   strings.EqualFold(managedStart, "true") || managedStart == "1",
+					ManagedStart:   managedStart,
 				})
 				if err != nil {
 					log.Printf("[SLAVE] Warning: failed to init mieru store: %v", err)

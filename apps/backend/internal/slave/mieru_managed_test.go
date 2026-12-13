@@ -95,7 +95,7 @@ func (g *managedGate) handler() http.Handler {
 	})
 }
 
-func newManagedSlave(t *testing.T, gate *managedGate) (*slave.Server, string) {
+func newMieruSlave(t *testing.T, gate *managedGate, managedStart string) (*slave.Server, string) {
 	t.Helper()
 	dir := t.TempDir()
 	tokenFile := filepath.Join(dir, "token")
@@ -109,7 +109,7 @@ func newManagedSlave(t *testing.T, gate *managedGate) (*slave.Server, string) {
 	t.Setenv("MIERU_USERS_PATH", filepath.Join(dir, "mieru_users.json"))
 	t.Setenv("MIERU_ADMIN_URL", admin.URL+"/v1")
 	t.Setenv("MIERU_TOKEN_PATH", tokenFile)
-	t.Setenv("MIERU_MANAGED_START", "1")
+	t.Setenv(slave.ManagedStartEnv, managedStart)
 	const apiKey = "managed-slave-key"
 	srv := slave.NewServer(slave.Config{APIKey: apiKey}, runner.NewMockRunner(true))
 	return srv, apiKey
@@ -136,7 +136,7 @@ func callSlave(t *testing.T, srv *slave.Server, apiKey, method, path string, bod
 
 func TestMieruManagedStartThroughSlaveAPI(t *testing.T) {
 	gate := &managedGate{users: map[string]string{}}
-	srv, apiKey := newManagedSlave(t, gate)
+	srv, apiKey := newMieruSlave(t, gate, "true")
 
 	rec := callSlave(t, srv, apiKey, http.MethodPost, "/api/v1/clients", models.ClientCreateRequest{Name: "u1_first", Protocol: "mieru"})
 	if rec.Code != http.StatusCreated {
@@ -175,7 +175,7 @@ func TestMieruManagedStartThroughSlaveAPI(t *testing.T) {
 
 func TestMieruManagedRevokeFailureSurfacesToMaster(t *testing.T) {
 	gate := &managedGate{users: map[string]string{}}
-	srv, apiKey := newManagedSlave(t, gate)
+	srv, apiKey := newMieruSlave(t, gate, "true")
 	if rec := callSlave(t, srv, apiKey, http.MethodPost, "/api/v1/clients", models.ClientCreateRequest{Name: "u1_last", Protocol: "mieru"}); rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body.String())
 	}
@@ -201,5 +201,23 @@ func TestMieruManagedRevokeFailureSurfacesToMaster(t *testing.T) {
 	defer gate.mu.Unlock()
 	if len(gate.users) != 0 {
 		t.Fatalf("retried revoke must remove the Gate credential: %v", gate.users)
+	}
+}
+
+func TestMieruManagedStartRequiresExactTrue(t *testing.T) {
+	for _, value := range []string{"", "1", "false", "yes"} {
+		t.Run("value="+value, func(t *testing.T) {
+			gate := &managedGate{users: map[string]string{}}
+			srv, apiKey := newMieruSlave(t, gate, value)
+			rec := callSlave(t, srv, apiKey, http.MethodPost, "/api/v1/clients", models.ClientCreateRequest{Name: "u1_legacy", Protocol: "mieru"})
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("legacy key creation must keep working: %d %s", rec.Code, rec.Body.String())
+			}
+			gate.mu.Lock()
+			defer gate.mu.Unlock()
+			if gate.starts != 0 || gate.running || len(gate.users) != 1 {
+				t.Fatalf("managed start must stay disabled for MIERU_MANAGED_START=%q: starts=%d running=%t users=%v", value, gate.starts, gate.running, gate.users)
+			}
+		})
 	}
 }
