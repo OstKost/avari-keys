@@ -112,4 +112,18 @@ test.describe('Server Card Diagnostic Checks & Ports Inspection', () => {
     await expect(page.getByText(/Хост:/i).first()).toBeVisible();
     await expect(page.getByText(/Порт:/i).first()).toBeVisible();
   });
+
+  test('shows Slave API states and check time in the list and details', async ({ page }) => {
+    for (const label of ['Доступен', 'Через резерв', 'Заблокирован', 'Нет свежих данных']) {
+      await expect(page.getByText(new RegExp(`^API: ${label}`)).first()).toBeVisible();
+    }
+
+    const failedAPI = page.getByText(/^API: Недоступен · Ошибка TLS/).first();
+    await expect(failedAPI).toBeVisible();
+    const checkedAt = await failedAPI.locator('time').getAttribute('datetime');
+    expect(checkedAt).toBeTruthy();
+
+    await page.getByRole('button', { name: /Каскад M0 \(Москва\) -> S4/i }).first().click();
+    await expect(page.getByText(/^API: Недоступен · Ошибка TLS/).locator('time')).toHaveAttribute('datetime', checkedAt!);
+  });
 });

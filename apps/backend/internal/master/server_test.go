@@ -588,8 +588,11 @@ func TestAdminNodeDetailAndDiagnoseFlow(t *testing.T) {
 	if !diagDetail.Online {
 		t.Fatalf("expected node to remain online after diagnose")
 	}
-	if diagDetail.ServerStatus.State != "green" {
-		t.Fatalf("expected server status state 'green', got '%s'", diagDetail.ServerStatus.State)
+	if diagDetail.APIStatus.State != "available" || diagDetail.APIStatus.CheckedAt.IsZero() {
+		t.Fatalf("expected a fresh successful API check, got %+v", diagDetail.APIStatus)
+	}
+	if diagDetail.ServerStatus.State != "yellow" {
+		t.Fatalf("expected degraded status for the unavailable configured VPN service, got %+v", diagDetail.ServerStatus)
 	}
 
 	// 4. Test 404 on non-existent node
