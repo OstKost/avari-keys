@@ -90,11 +90,12 @@ sha256sum -c /run/jail.sha
 echo 'PASS effective SSH port 2222 and rerun keeps the file and process'
 
 ip netns add avari-test
+ip -n avari-test link set lo up
 ip link add avari-host type veth peer name avari-client
 ip link set avari-client netns avari-test
-ip addr add 192.0.2.1/30 dev avari-host
+ip addr add 192.0.2.1/29 dev avari-host
 ip link set avari-host up
-ip -n avari-test addr add 192.0.2.2/30 dev avari-client
+ip -n avari-test addr add 192.0.2.2/29 dev avari-client
 ip -n avari-test link set avari-client up
 cat >/run/probe.py <<'PY'
 import socket
@@ -147,11 +148,73 @@ probe() {
     tail -25 /var/log/fail2ban.log
     return 1
 }
+# The actual Slave API lives in the node namespace. The actual Master health
+# collector and its loopback Telegram fixture run from the banned namespace.
+control=/run/avari-task117-monitor
+mkdir "$control"
+printf '192.0.2.1 fail2ban-node.test\n' >>/etc/hosts
+start_slave_api() {
+    SLAVE_HOST=192.0.2.1 SLAVE_PORT=18081 SLAVE_API_KEY=fixture-slave-key AWG_USE_MOCK=1 \
+        HYSTERIA_ENABLED=0 MIERU_ENABLED=0 VLESS_ENABLED=0 FIREWALL_STATE_PATH=$control/firewall \
+        UPDATE_STATE_PATH=$control/update /media/artifacts/avari-slave >"$control/slave.log" 2>&1 &
+    slave_pid=$!
+    for attempt in {1..50}; do
+        if ss -H -ltn 'sport = :18081' | grep -q 18081; then
+            return
+        fi
+        sleep 0.1
+    done
+    cat "$control/slave.log"
+    return 1
+}
+start_slave_api
+ip netns exec avari-test env TEST_SSH_BAN_VM_CONTROL="$control" \
+    /media/artifacts/monitor.test -test.run '^TestSSHBanHealthAndAlertsVM$' -test.v >"$control/monitor.log" 2>&1 &
+monitor_pid=$!
+monitor_phase() {
+    touch "$control/$1.ready"
+    for attempt in {1..120}; do
+        if [[ -f "$control/$1.done" ]]; then
+            return
+        fi
+        kill -0 "$monitor_pid" 2>/dev/null || break
+        sleep 0.1
+    done
+    cat "$control/monitor.log"
+    return 1
+}
+ban_count() {
+    for attempt in {1..10}; do
+        if [[ $(fail2ban-client status sshd | awk '/Currently banned/ {print $NF}') == "$1" ]]; then
+            return
+        fi
+        sleep 0.2
+    done
+    return 1
+}
 probe allowed
+monitor_phase baseline
 fail2ban-client set sshd banip 192.0.2.2 >/dev/null
+ban_count 1
 probe blocked
-fail2ban-client set sshd unbanip 192.0.2.2 >/dev/null
+monitor_phase one-ban
+fail2ban-client set sshd banip 192.0.2.3 >/dev/null
+ban_count 2
+probe blocked
+monitor_phase two-bans
+fail2ban-client set sshd unbanip 192.0.2.2 192.0.2.3 >/dev/null
+ban_count 0
 probe allowed
+monitor_phase unban
+kill "$slave_pid"
+wait "$slave_pid" || true
+monitor_phase api-stop
+start_slave_api
+monitor_phase api-restart
+wait "$monitor_pid" || { cat "$control/monitor.log"; exit 1; }
+kill "$slave_pid"
+wait "$slave_pid" || true
+echo 'PASS rising SSH bans preserve Slave and network health without alerts; API stop and restart deliver local down and recovery alerts'
 iptables-save | grep -v -e "^#" -e "f2b-sshd" | diff -u /run/firewall.before -
 echo 'PASS ban and unban affect only SSH on 2222 and preserve the other firewall rules'
 

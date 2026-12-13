@@ -19,6 +19,12 @@ mkdir -p "$work/seed" "$work/artifacts/packages"
 cp "$packages"/*.deb "$work/artifacts/packages/"
 cp "$root/deploy/cluster-ctl/internal/bootstrap/assets/configure-ssh-fail2ban.sh" "$work/artifacts/"
 cp "$root/scripts/test_fail2ban_bootstrap_vm_guest.sh" "$work/artifacts/guest.sh"
+(
+    cd "$root/apps/backend"
+    export CGO_ENABLED=0 GOOS=linux GOARCH=arm64
+    go build -o "$work/artifacts/avari-slave" ./cmd/slave
+    go test -c -o "$work/artifacts/monitor.test" ./internal/monitor
+)
 cat > "$work/seed/meta-data" <<'YAML'
 instance-id: avari-fail2ban-bootstrap
 local-hostname: avari-fail2ban-bootstrap
