@@ -38,12 +38,22 @@ import {
   triggerNotificationHaptic,
 } from '../utils/telegram';
 import { TmaSwipeableKeyCards } from './TmaSwipeableKeyCards';
+import { DEVICE_NAME_TEMPLATES, KeyNameConflictError, MAX_KEY_NAME_LENGTH, keyNameSuggestions, normalizeKeyName } from '../utils/keyNames';
 
 type TmaUserTab = 'status' | 'keys' | 'billing';
 type TmaAdminTab = 'servers' | 'cascade' | 'user_view';
 
 interface TelegramMiniAppProps {
   onExitToWeb?: () => void;
+}
+
+function supportsKeyProtocol(node: NodePublic, protocol: ProtocolType): boolean {
+  switch (protocol) {
+    case 'hysteria2': return Boolean(node.has_hysteria);
+    case 'mieru': return Boolean(node.has_mieru);
+    case 'vless': return Boolean(node.has_vless && node.type === 'direct');
+    default: return true;
+  }
 }
 
 export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb }) => {
@@ -70,9 +80,20 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
   const [showCreateKey, setShowCreateKey] = useState(false);
   const [availableNodes, setAvailableNodes] = useState<NodePublic[]>([]);
   const [newKeyName, setNewKeyName] = useState('');
+  const [keyCreationError, setKeyCreationError] = useState<string | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
   const [selectedProtocol, setSelectedProtocol] = useState<ProtocolType>('awg');
   const [creatingKey, setCreatingKey] = useState(false);
+  const selectableNodes = availableNodes.filter((node) => !node.is_blocked && supportsKeyProtocol(node, selectedProtocol));
+  const targetNodeId = (selectableNodes.find((node) => node.id === selectedNodeId) ?? selectableNodes[0])?.id;
+  const occupiedNames = new Set(keys.map((key) => normalizeKeyName(key.device_name)));
+  const defaultKeyName = keyNameSuggestions(['Telegram Устройство'], occupiedNames)[0];
+  const nameSuggestions = keyNameSuggestions(
+    occupiedNames.has(normalizeKeyName(newKeyName))
+      ? [newKeyName.trim(), ...DEVICE_NAME_TEMPLATES]
+      : DEVICE_NAME_TEMPLATES,
+    occupiedNames,
+  );
 
   // Admin Mode Data
   const [adminNodes, setAdminNodes] = useState<AdminNode[]>([]);
@@ -272,19 +293,32 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
   };
 
   const handleCreateNewKey = async () => {
-    if (!selectedNodeId) return;
+    if (!targetNodeId) return;
+    const deviceName = newKeyName.trim() || defaultKeyName;
+    if (Array.from(deviceName).length > MAX_KEY_NAME_LENGTH) {
+      setKeyCreationError('Название устройства должно быть не длиннее 64 символов');
+      return;
+    }
+    if (occupiedNames.has(normalizeKeyName(deviceName))) {
+      setKeyCreationError(new KeyNameConflictError().message);
+      return;
+    }
+    setKeyCreationError(null);
     setCreatingKey(true);
     triggerHaptic('medium');
     try {
-      const deviceName = newKeyName.trim() || 'Telegram Устройство';
-      const created = await api.createKey(selectedNodeId, deviceName, false, selectedProtocol);
+      const created = await api.createKey(targetNodeId, deviceName, false, selectedProtocol);
       triggerNotificationHaptic('success');
       setShowCreateKey(false);
       setNewKeyName('');
       await loadUserData();
       setSelectedKeyId(created.id);
-    } catch (err: any) {
-      alert(err.message || 'Ошибка создания ключа');
+    } catch (err) {
+      if (err instanceof KeyNameConflictError) {
+        setNewKeyName(deviceName);
+        await api.getKeys().then(setKeys).catch(() => undefined);
+      }
+      setKeyCreationError(err instanceof Error ? err.message : 'Ошибка создания ключа');
     } finally {
       setCreatingKey(false);
     }
@@ -618,7 +652,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
                     <div className="text-xs text-slate-400">Активный ключ</div>
                     <div className="text-sm font-semibold text-white flex items-center gap-1.5">
                       <span>{getCountryFlag(activeKey.node_country_code || 'NLD')}</span>
-                      <span>{activeKey.client_name || activeKey.device_name}</span>
+                      <span>{activeKey.device_name || activeKey.client_name}</span>
                     </div>
                   </div>
                 </div>
@@ -636,10 +670,8 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
             onSelectKey={(id) => setSelectedKeyId(id)}
             onCreateKeyClick={() => {
               triggerHaptic('light');
+              setKeyCreationError(null);
               setShowCreateKey(true);
-              if (availableNodes.length > 0 && selectedNodeId === null) {
-                setSelectedNodeId(availableNodes[0].id);
-              }
             }}
           />
         )}
@@ -1149,14 +1181,33 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
 
             <div className="space-y-3 text-xs">
               <div>
-                <label className="text-slate-400 block mb-1">Имя устройства</label>
+                <label htmlFor="tma-device-name" className="text-slate-400 block mb-1">Имя устройства</label>
                 <input
+                  id="tma-device-name"
                   type="text"
                   value={newKeyName}
-                  onChange={(e) => setNewKeyName(e.target.value)}
-                  placeholder="Например: iPhone или Ноутбук"
+                  onChange={(e) => {
+                    setNewKeyName(e.target.value);
+                    setKeyCreationError(null);
+                  }}
+                  placeholder={defaultKeyName}
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500"
                 />
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {nameSuggestions.map((name) => (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => {
+                        setNewKeyName(name);
+                        setKeyCreationError(null);
+                      }}
+                      className="rounded-lg border border-slate-700 px-2 py-1 text-slate-300 hover:border-cyan-500"
+                    >
+                      {name}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>
@@ -1228,21 +1279,13 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
               <div>
                 <label className="text-slate-400 block mb-1">2. Сервер / Локация</label>
                 <select
-                  value={selectedNodeId || ''}
+                  value={targetNodeId ?? ''}
                   onChange={(e) => setSelectedNodeId(Number(e.target.value))}
                   className="w-full px-3 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white focus:outline-none focus:border-cyan-500 text-xs"
                 >
+                  {!targetNodeId && <option value="">Нет доступных серверов</option>}
                   {availableNodes.map((n) => {
-                    const isSupported =
-                      selectedProtocol === 'awg'
-                        ? true
-                        : selectedProtocol === 'hysteria2'
-                        ? Boolean(n.has_hysteria)
-                        : selectedProtocol === 'mieru'
-                        ? Boolean(n.has_mieru)
-                        : selectedProtocol === 'vless'
-                        ? Boolean(n.has_vless && n.type === 'direct')
-                        : true;
+                    const isSupported = supportsKeyProtocol(n, selectedProtocol);
                     const isDisabled = !isSupported || Boolean(n.is_blocked);
 
                     return (
@@ -1260,9 +1303,10 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
               </div>
             </div>
 
+            {keyCreationError && <p role="alert" className="text-xs text-red-300">{keyCreationError}</p>}
             <button
               onClick={handleCreateNewKey}
-              disabled={creatingKey}
+              disabled={creatingKey || !targetNodeId}
               className="w-full py-3 rounded-xl bg-gradient-to-r from-cyan-600 to-blue-600 text-white font-semibold text-xs shadow-lg shadow-cyan-600/20 flex items-center justify-center gap-2"
             >
               {creatingKey ? (

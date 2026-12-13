@@ -1,6 +1,7 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
 import { Key, Server, Users, LogOut, Plus, AlertCircle, Sparkles, ShieldCheck, ShieldAlert, User as UserIcon, ScrollText, Radio, CreditCard, Settings, Newspaper, Send, Smartphone } from 'lucide-react';
 import { api, isMockMode, setMockMode } from './api/client';
+import { KeyNameConflictError } from './utils/keyNames';
 import { User, NodePublic, ClientConfigSummary, ClientConfigDetail, BillingStatus, NewsItem, TelegramProxyInfo, ProtocolType } from './types';
 import { AuthModal } from './components/AuthModal';
 import { ConfirmModal } from './components/ConfirmModal';
@@ -344,8 +345,11 @@ export default function App() {
       };
       setKeys((prev) => [newSummary, ...(prev || []).filter((k) => k.id !== newKey.id)]);
       loadDashboardData(true);
-    } catch (err: any) {
-      toast.error(err.message || 'Не удалось создать ключ');
+    } catch (err) {
+      if (err instanceof KeyNameConflictError) {
+        await api.getKeys().then(setKeys).catch(() => undefined);
+      }
+      throw err;
     }
   };
 
@@ -848,6 +852,7 @@ export default function App() {
             {activeTab === 'create-key' && (
               <CreateKeyPage
                 nodes={nodes}
+                keys={keys}
                 currentUser={currentUser}
                 onBack={() => navigateToTab('keys')}
                 onCreate={async (nodeId, devName, psk, proto) => {
@@ -899,6 +904,7 @@ export default function App() {
         {showCreateModal && (
           <CreateKeyModal
             nodes={nodes}
+            keys={keys}
             currentUser={currentUser}
             onClose={() => setShowCreateModal(false)}
             onCreate={handleCreateKey}
