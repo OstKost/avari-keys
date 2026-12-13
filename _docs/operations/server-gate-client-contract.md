@@ -188,7 +188,7 @@ writers, status обеих systemd units, listener probes, SIGKILL fault tests �
 
 ## Матрица ошибок OpenAPI (TASK-106)
 
-В локальной ветке Gate `feature/TASK-106-openapi-error-matrix` от `main` @ `808723f` (тег `v1.1.0`) `api/openapi.yaml` приведён к фактическому поведению 37 зарегистрированных операций. Wire-контракт не менялся: обработчики уже возвращали единый `ErrorResponse{code,message}`.
+В локальной ветке Gate `feature/TASK-106-openapi-error-matrix` от `main` @ `808723f` (тег `v1.1.0`) `api/openapi.yaml` приведён к фактическому поведению 37 зарегистрированных операций. Обработчики уже возвращали единый `ErrorResponse{code,message}`; дополнительно пустые списки клиентов AWG/VLESS теперь сериализуются как `[]`, а не `null`, как и объявлено схемами.
 
 - Для каждой операции зафиксированы реальные коды ошибок в расширении `x-error-codes` (104 пары «операция+статус», 35 уникальных кодов), включая `UNAUTHORIZED` от auth-middleware и `INTERNAL_ERROR` от recovery-middleware.
 - Добавлены отсутствовавшие ответы: `404` у `POST /profiles/export-bundle`, `400` у `DELETE /users/{name}`, `500` у `GET /capabilities` и `POST /vless/migrations/commit`; `404` у VLESS-клиентов приведён к схеме `ErrorResponse`.
