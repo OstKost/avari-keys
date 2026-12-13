@@ -115,6 +115,8 @@ func (p *LocalProber) ProbeNode(ctx context.Context, host string) (*ProbeResult,
 	standardServices := []string{
 		"avari-master",
 		"avari-slave",
+		"avari-s0-transport",
+		"avari-s1-transport",
 		"awg-quick@awg0",
 		"hysteria-server",
 		"mita",

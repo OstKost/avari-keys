@@ -1,6 +1,6 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
 import { Key, Server, Users, LogOut, Plus, AlertCircle, Sparkles, ShieldCheck, ShieldAlert, User as UserIcon, ScrollText, Radio, CreditCard, Settings, Newspaper, Send, Smartphone } from 'lucide-react';
-import { api, isMockMode, setMockMode } from './api/client';
+import { api, isMockMode, setMockMode, setUnauthorizedHandler } from './api/client';
 import { KeyNameConflictError } from './utils/keyNames';
 import { User, NodePublic, ClientConfigSummary, ClientConfigDetail, BillingStatus, NewsItem, TelegramProxyInfo, ProtocolType } from './types';
 import { AuthModal } from './components/AuthModal';
@@ -128,6 +128,21 @@ export default function App() {
   const [showGlobalFaq, setShowGlobalFaq] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardingStep, setOnboardingStep] = useState(1);
+
+  // React to an expired/invalid session exactly once per request burst. The
+  // TMA manages its own token lifecycle, so the web handler is disabled there.
+  useEffect(() => {
+    if (activeTab === 'miniapp') {
+      setUnauthorizedHandler(null);
+      return;
+    }
+    setUnauthorizedHandler(() => {
+      api.logout();
+      setCurrentUser(null);
+      setAuthLoading(false);
+    });
+    return () => setUnauthorizedHandler(null);
+  }, [activeTab]);
 
   // Check existing session
   useEffect(() => {
@@ -369,15 +384,16 @@ export default function App() {
   const handleConfirmDeleteKey = async () => {
     if (!keyToDelete) return;
     const targetKey = keyToDelete;
-    // Optimistically remove from list and close modal
-    setKeys((prev) => prev.filter((k) => k.id !== targetKey.id));
-    setKeyToDelete(null);
     try {
       setDeletingKey(true);
       await api.deleteKey(targetKey.id);
+      setKeys((prev) => prev.filter((k) => k.id !== targetKey.id));
+      setKeyToDelete(null);
       toast.success(`Ключ «${targetKey.device_name}» успешно отозван`);
       loadDashboardData(true);
     } catch (err: any) {
+      // The Master keeps the record when the Slave did not confirm the
+      // revoke, so the key must stay visible and the modal must stay open.
       toast.error(err.message || 'Ошибка удаления ключа');
       loadDashboardData(true);
     } finally {

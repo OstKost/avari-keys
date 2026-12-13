@@ -128,13 +128,64 @@ const SCENARIO_GOALS: GoalConfig[] = [
 ];
 
 
-// Simulated responsive node ping helper
-function getNodePingMs(nodeId: number, countryCode?: string): number {
-  if (countryCode === 'RUS') return 18 + (nodeId % 7);
-  if (countryCode === 'FIN') return 34 + (nodeId % 9);
-  if (countryCode === 'DEU') return 42 + (nodeId % 11);
-  if (countryCode === 'NLD') return 46 + (nodeId % 8);
-  return 38 + (nodeId % 12);
+type PublicNodeState = 'online' | 'degraded' | 'offline' | 'blocked' | 'unknown';
+
+function getNodePublicState(node: NodePublic): PublicNodeState {
+  if (node.is_blocked) return 'blocked';
+  const state = node.server_status?.state;
+  if (
+    state === 'online' ||
+    state === 'degraded' ||
+    state === 'offline' ||
+    state === 'blocked' ||
+    state === 'unknown'
+  ) {
+    return state;
+  }
+  if (node.online === false) return 'offline';
+  if (node.online === true) return 'online';
+  return 'unknown';
+}
+
+function isNodeStatusSelectable(node: NodePublic): boolean {
+  const state = getNodePublicState(node);
+  return state === 'online' || state === 'degraded' || state === 'unknown';
+}
+
+function formatNodeLatency(node: NodePublic): string {
+  if (getNodePublicState(node) === 'offline' || getNodePublicState(node) === 'blocked') return '—';
+  if (typeof node.latency_ms === 'number' && node.latency_ms > 0) return `${node.latency_ms} ms`;
+  return '—';
+}
+
+function getNodeStatusLabel(node: NodePublic): string {
+  switch (getNodePublicState(node)) {
+    case 'online':
+      return 'Онлайн';
+    case 'degraded':
+      return 'Ограничен';
+    case 'offline':
+      return 'Недоступен';
+    case 'blocked':
+      return 'Заблокирован';
+    default:
+      return 'Проверка';
+  }
+}
+
+function getNodeStatusClasses(node: NodePublic): string {
+  switch (getNodePublicState(node)) {
+    case 'online':
+      return 'text-emerald-400 bg-emerald-950/40 border-emerald-500/30';
+    case 'degraded':
+      return 'text-amber-300 bg-amber-950/40 border-amber-500/30';
+    case 'offline':
+      return 'text-rose-300 bg-rose-950/40 border-rose-500/30';
+    case 'blocked':
+      return 'text-rose-300 bg-rose-950/40 border-rose-500/30';
+    default:
+      return 'text-[#8C9BA0] bg-[#06141B] border-[#1C3945]';
+  }
 }
 
 export const CreateKeyPage: React.FC<Props> = ({
@@ -175,7 +226,7 @@ export const CreateKeyPage: React.FC<Props> = ({
     const config = SCENARIO_GOALS.find((g) => g.id === targetGoal) || SCENARIO_GOALS[0];
     for (const proto of config.preferredProtocols) {
       const exists = safeNodes.some(
-        (n) => !n.is_blocked && isNodeProtocolSupported(n, proto) && (!n.is_backup || isUserProOrAdmin)
+        (n) => !n.is_blocked && isNodeStatusSelectable(n) && isNodeProtocolSupported(n, proto) && (!n.is_backup || isUserProOrAdmin)
       );
       if (exists) return proto;
     }
@@ -193,6 +244,7 @@ export const CreateKeyPage: React.FC<Props> = ({
       if (
         current &&
         !current.is_blocked &&
+        isNodeStatusSelectable(current) &&
         isNodeProtocolSupported(current, proto) &&
         (!current.is_backup || isUserProOrAdmin)
       ) {
@@ -204,6 +256,7 @@ export const CreateKeyPage: React.FC<Props> = ({
       const matchingType = safeNodes.find(
         (n) =>
           !n.is_blocked &&
+          isNodeStatusSelectable(n) &&
           n.type === preferredType &&
           isNodeProtocolSupported(n, proto) &&
           (!n.is_backup || isUserProOrAdmin)
@@ -215,6 +268,7 @@ export const CreateKeyPage: React.FC<Props> = ({
       const mobileOptimized = safeNodes.find(
         (n) =>
           !n.is_blocked &&
+          isNodeStatusSelectable(n) &&
           n.is_mobile_optimized &&
           isNodeProtocolSupported(n, proto) &&
           (!n.is_backup || isUserProOrAdmin)
@@ -225,6 +279,7 @@ export const CreateKeyPage: React.FC<Props> = ({
     const availableStandard = safeNodes.find(
       (n) =>
         !n.is_blocked &&
+        isNodeStatusSelectable(n) &&
         isNodeProtocolSupported(n, proto) &&
         (!n.is_backup || isUserProOrAdmin)
     );
@@ -268,7 +323,7 @@ export const CreateKeyPage: React.FC<Props> = ({
   useEffect(() => {
     if (safeNodes.length > 0) {
       const current = safeNodes.find((n) => n.id === selectedNodeId);
-      if (!current || !isNodeProtocolSupported(current, protocol)) {
+      if (!current || !isNodeProtocolSupported(current, protocol) || !isNodeStatusSelectable(current)) {
         const targetGoalMeta = SCENARIO_GOALS.find((g) => g.id === goal);
         const best = findBestNode(
           protocol,
@@ -350,9 +405,11 @@ export const CreateKeyPage: React.FC<Props> = ({
       );
       return;
     }
-    if (node.is_blocked) {
+    if (!isNodeStatusSelectable(node)) {
       setError(
-        `Сервер «${node.name}» заблокирован: прямой доступ из РФ ограничен. Создание ключей временно приостановлено.`
+        node.is_blocked
+          ? `Сервер «${node.name}» заблокирован: прямой доступ из РФ ограничен. Создание ключей временно приостановлено.`
+          : `Сервер «${node.name}» сейчас недоступен. Выберите другой сервер.`
       );
       return;
     }
@@ -387,8 +444,12 @@ export const CreateKeyPage: React.FC<Props> = ({
       return;
     }
 
-    if (targetNode.is_blocked) {
-      setError('Выбранный сервер временно заблокирован для прямых подключений из РФ');
+    if (!isNodeStatusSelectable(targetNode)) {
+      setError(
+        targetNode.is_blocked
+          ? 'Выбранный сервер временно заблокирован для прямых подключений из РФ'
+          : 'Выбранный сервер сейчас недоступен. Выберите другой сервер.'
+      );
       return;
     }
     if (targetNode.is_backup && !isUserProOrAdmin) {
@@ -432,6 +493,19 @@ export const CreateKeyPage: React.FC<Props> = ({
   const selectedProtoMeta = PROTOCOLS.find((p) => p.type === protocol);
   const selectedNode = safeNodes.find((n) => n.id === selectedNodeId);
   const currentGoalMeta = SCENARIO_GOALS.find((g) => g.id === goal)!;
+  const autoNodeId = findBestNode(protocol, currentGoalMeta.preferredNodeType);
+  const autoNode = safeNodes.find((n) => n.id === autoNodeId);
+  const casualNodes = useMemo(
+    () =>
+      safeNodes
+        .filter((n) => isNodeProtocolSupported(n, protocol) && (!n.is_backup || isUserProOrAdmin))
+        .sort(
+          (a, b) =>
+            (a.country_code || '').localeCompare(b.country_code || '') ||
+            a.name.localeCompare(b.name)
+        ),
+    [safeNodes, protocol, isUserProOrAdmin]
+  );
   const recommendedApps = useMemo(
     () => getRecommendedApps(protocol, detectedOS),
     [protocol, detectedOS]
@@ -673,8 +747,15 @@ export const CreateKeyPage: React.FC<Props> = ({
                         <span>{getCountryFlag(selectedNode.country_code)}</span>
                         <span className="font-semibold">{selectedNode.name}</span>
                         <span className="text-[#718187]">•</span>
-                        <span className="text-emerald-400 font-medium">
-                          {getNodePingMs(selectedNode.id, selectedNode.country_code)} ms
+                        <span
+                          className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border ${getNodeStatusClasses(
+                            selectedNode
+                          )}`}
+                        >
+                          {getNodeStatusLabel(selectedNode)}
+                        </span>
+                        <span className="text-[#D9E1E3] font-medium">
+                          {formatNodeLatency(selectedNode)}
                         </span>
                       </span>
                     )}
@@ -747,6 +828,102 @@ export const CreateKeyPage: React.FC<Props> = ({
               )}
             </div>
 
+            {/* Step 2: COUNTRY / SERVER CHOICE */}
+            <div className="rounded-2xl border border-[#1C3945] bg-[#0D222C] p-4 sm:p-5 space-y-3">
+              <div>
+                <label className="block text-xs font-mono font-semibold text-[#D9B96E] uppercase tracking-wider">
+                  2. Страна и сервер
+                </label>
+                <p className="text-[11px] text-[#8C9BA0] mt-0.5">
+                  Оставьте «Авто» или выберите конкретный узел. Недоступные серверы отключены.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <button
+                  type="button"
+                  disabled={!autoNode || !isNodeStatusSelectable(autoNode)}
+                  onClick={() => autoNodeId && setSelectedNodeId(autoNodeId)}
+                  className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all duration-200 ${
+                    autoNode && selectedNodeId === autoNodeId
+                      ? 'border-[#D9B96E] bg-[#102833] shadow-lg shadow-[#D9B96E]/10'
+                      : 'border-[#1C3945] bg-[#0D222C] hover:border-[#D9B96E]/50 hover:bg-[#102833]/60'
+                  } disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer`}
+                >
+                  <Sparkles className="w-5 h-5 text-[#D9B96E] shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <div className="font-serif font-bold text-sm text-[#F2F0E8]">
+                      Авто (рекомендуется)
+                    </div>
+                    <div className="text-[11px] text-[#8C9BA0] truncate">
+                      {autoNode
+                        ? `${getCountryFlag(autoNode.country_code)} ${autoNode.name}`
+                        : 'Нет доступных узлов'}
+                    </div>
+                  </div>
+                  {autoNode && (
+                    <span
+                      className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border shrink-0 ${getNodeStatusClasses(
+                        autoNode
+                      )}`}
+                    >
+                      {getNodeStatusLabel(autoNode)} · {formatNodeLatency(autoNode)}
+                    </span>
+                  )}
+                </button>
+
+                {casualNodes.map((node) => {
+                  const selectable = isNodeStatusSelectable(node) && (!node.is_backup || isUserProOrAdmin);
+                  const isSelected = selectedNodeId === node.id && node.id !== autoNodeId;
+                  const routing = formatNodeRouting(node.type, node.country_code);
+                  return (
+                    <button
+                      key={node.id}
+                      type="button"
+                      disabled={!selectable}
+                      onClick={() => handleSelectNode(node)}
+                      className={`p-3 rounded-2xl border text-left flex items-center gap-3 transition-all duration-200 ${
+                        isSelected
+                          ? 'border-[#D9B96E] bg-[#102833] shadow-lg shadow-[#D9B96E]/10'
+                          : selectable
+                          ? 'border-[#1C3945] bg-[#0D222C] hover:border-[#D9B96E]/50 hover:bg-[#102833]/60'
+                          : 'border-rose-900/40 bg-[#140b10] opacity-60 cursor-not-allowed'
+                      } ${selectable ? 'cursor-pointer' : ''}`}
+                    >
+                      <span className="text-lg leading-none shrink-0" role="img" aria-label="country">
+                        {getCountryFlag(node.country_code)}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="font-serif font-bold text-sm text-[#F2F0E8] truncate">
+                          {node.name}
+                        </div>
+                        <div className="text-[11px] text-[#8C9BA0] truncate">
+                          {routing.fullText}
+                          {node.is_backup && !isUserProOrAdmin ? ' · только PRO' : ''}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-md border shrink-0 ${getNodeStatusClasses(
+                          node
+                        )}`}
+                      >
+                        {node.is_backup && !isUserProOrAdmin
+                          ? 'PRO'
+                          : `${getNodeStatusLabel(node)} · ${formatNodeLatency(node)}`}
+                      </span>
+                      {isSelected && <Check className="w-4 h-4 text-[#D9B96E] shrink-0" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {casualNodes.length === 0 && (
+                <p className="text-xs text-amber-300">
+                  Для выбранного протокола нет доступных серверов. Смените цель или протокол.
+                </p>
+              )}
+            </div>
+
             {/* Step 3: SPLIT TUNNELING (РАЗДЕЛЬНОЕ ТУННЕЛИРОВАНИЕ) */}
             <div
               onClick={() => setSplitTunneling(!splitTunneling)}
@@ -814,7 +991,7 @@ export const CreateKeyPage: React.FC<Props> = ({
                 className="block text-xs font-mono font-semibold text-[#D9B96E] uppercase tracking-wider mb-1.5"
                 htmlFor="device-name"
               >
-                2. Название устройства
+                3. Название устройства
               </label>
               <input
                 id="device-name"
@@ -994,11 +1171,13 @@ export const CreateKeyPage: React.FC<Props> = ({
                   const isSelected = selectedNodeId === node.id;
                   const isSupported = isNodeProtocolSupported(node, protocol);
                   const isNodeBlocked = Boolean(node.is_blocked);
+                  const nodeState = getNodePublicState(node);
+                  const isStatusUnavailable = nodeState === 'offline' || nodeState === 'blocked';
                   const isProLocked = Boolean(node.is_backup) && !isUserProOrAdmin;
-                  const isSelectable = isSupported && !isNodeBlocked && !isProLocked;
+                  const isSelectable = isSupported && !isNodeBlocked && !isStatusUnavailable && !isProLocked;
                   const routing = formatNodeRouting(node.type, node.country_code);
                   const flag = getCountryFlag(node.country_code);
-                  const ping = getNodePingMs(node.id, node.country_code);
+                  const latencyLabel = formatNodeLatency(node);
 
                   return (
                     <div
@@ -1007,7 +1186,7 @@ export const CreateKeyPage: React.FC<Props> = ({
                       className={`p-3.5 sm:p-4 rounded-2xl border transition-all duration-200 select-none ${
                         !isSupported
                           ? 'opacity-40 bg-[#07141A]/70 border-[#142833] cursor-not-allowed'
-                          : isNodeBlocked
+                          : isNodeBlocked || isStatusUnavailable
                           ? 'opacity-55 bg-[#140b10] border-rose-900/40 hover:border-rose-700/50 cursor-pointer'
                           : isProLocked
                           ? 'opacity-60 bg-[#091820] border-[#1C3945]/60 hover:border-purple-800/50 cursor-pointer'
@@ -1048,9 +1227,16 @@ export const CreateKeyPage: React.FC<Props> = ({
                             </div>
 
                             <div className="flex items-center space-x-2 shrink-0">
-                              <span className="text-[11px] font-mono font-medium text-emerald-400 bg-[#06141B] px-2 py-0.5 rounded-md border border-[#1C3945] flex items-center gap-1">
-                                <Activity className="w-3 h-3 text-emerald-400" />
-                                <span>{ping} ms</span>
+                              <span
+                                className={`text-[11px] font-mono font-medium px-2 py-0.5 rounded-md border flex items-center gap-1 ${getNodeStatusClasses(
+                                  node
+                                )}`}
+                              >
+                                <Activity className="w-3 h-3" />
+                                <span>{getNodeStatusLabel(node)}</span>
+                                {nodeState !== 'offline' && nodeState !== 'blocked' && (
+                                  <span className="text-[#8C9BA0]">· {latencyLabel}</span>
+                                )}
                               </span>
 
                               <button
@@ -1082,6 +1268,18 @@ export const CreateKeyPage: React.FC<Props> = ({
                                 title="Прямой доступ к IP заблокирован из РФ"
                               >
                                 🚫 Заблокирован
+                              </span>
+                            )}
+
+                            {!isNodeBlocked && nodeState === 'offline' && (
+                              <span className="inline-flex items-center text-[10px] sm:text-xs font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-rose-950/80 text-rose-300 border border-rose-500/50 shrink-0">
+                                Недоступен
+                              </span>
+                            )}
+
+                            {nodeState === 'degraded' && (
+                              <span className="inline-flex items-center text-[10px] sm:text-xs font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded-full bg-amber-950/80 text-amber-300 border border-amber-500/50 shrink-0">
+                                Ограничен
                               </span>
                             )}
 

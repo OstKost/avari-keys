@@ -66,8 +66,19 @@ try {
   // Ignore localStorage access errors
 }
 
+let unauthorizedHandler: (() => void) | null = null;
+let lastUnauthorizedAt = 0;
+
+// Registers a single consumer that reacts to an expired/invalid session.
+export const setUnauthorizedHandler = (handler: (() => void) | null) => {
+  unauthorizedHandler = handler;
+};
+
 export const setAuthToken = (token: string | null) => {
   inMemoryToken = token;
+  if (token) {
+    lastUnauthorizedAt = 0;
+  }
   try {
     if (token) {
       localStorage.setItem('token', token);
@@ -104,8 +115,25 @@ function getAuthHeaders(): HeadersInit {
   return headers;
 }
 
+export class UnauthorizedError extends Error {
+  constructor() {
+    super('Сессия истекла. Войдите снова.');
+    this.name = 'UnauthorizedError';
+  }
+}
+
 async function handleResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
+    let unauthorized = false;
+    if (res.status === 401 && !isAuthRequest(res.url) && unauthorizedHandler) {
+      const now = Date.now();
+      if (now - lastUnauthorizedAt > 1000) {
+        lastUnauthorizedAt = now;
+        setAuthToken(null);
+        unauthorizedHandler();
+      }
+      unauthorized = true;
+    }
     let errorMsg = `HTTP Error ${res.status}`;
     try {
       const data = await res.json();
@@ -115,9 +143,16 @@ async function handleResponse<T>(res: Response): Promise<T> {
     } catch {
       // fallback
     }
+    if (unauthorized) {
+      throw new UnauthorizedError();
+    }
     throw new Error(errorMsg);
   }
   return res.json();
+}
+
+function isAuthRequest(url: string): boolean {
+  return /\/(auth\/login|auth\/telegram-miniapp|auth\/register|auth\/reset-password)(\?|$)/.test(url);
 }
 
 const realApi = {
@@ -243,8 +278,9 @@ const realApi = {
     return handleResponse<ClientConfigDetail>(res);
   },
 
-  async deleteKey(id: number): Promise<{ success: boolean; message: string }> {
-    const res = await fetch(`${API_BASE}/keys/${id}`, {
+  async deleteKey(id: number, force = false): Promise<{ success: boolean; message: string }> {
+    const query = force ? '?force=true' : '';
+    const res = await fetch(`${API_BASE}/keys/${id}${query}`, {
       method: 'DELETE',
       headers: getAuthHeaders(),
     });

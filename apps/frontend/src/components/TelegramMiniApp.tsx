@@ -84,7 +84,13 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
   const [selectedNodeId, setSelectedNodeId] = useState<number | null>(null);
   const [selectedProtocol, setSelectedProtocol] = useState<ProtocolType>('awg');
   const [creatingKey, setCreatingKey] = useState(false);
-  const selectableNodes = availableNodes.filter((node) => !node.is_blocked && supportsKeyProtocol(node, selectedProtocol));
+  const selectableNodes = availableNodes.filter((node) => {
+    if (node.is_blocked) return false;
+    const state = node.server_status?.state;
+    if (state === 'offline' || state === 'blocked') return false;
+    if (!state && node.online === false) return false;
+    return supportsKeyProtocol(node, selectedProtocol);
+  });
   const targetNodeId = (selectableNodes.find((node) => node.id === selectedNodeId) ?? selectableNodes[0])?.id;
   const occupiedNames = new Set(keys.map((key) => normalizeKeyName(key.device_name)));
   const defaultKeyName = keyNameSuggestions(['Telegram Устройство'], occupiedNames)[0];

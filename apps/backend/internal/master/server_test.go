@@ -2445,6 +2445,10 @@ func TestMieruRevokeFailureKeepsKeyAndReturnsBadGateway(t *testing.T) {
 	var revokeCalls atomic.Int32
 	slaveSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/health":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"status":"ok","awg_available":true,"mieru_available":true}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/clients":
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusCreated)

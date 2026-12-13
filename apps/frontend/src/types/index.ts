@@ -24,6 +24,12 @@ export interface User {
   created_at: string;
 }
 
+export interface PublicNodeStatus {
+  state: 'online' | 'degraded' | 'offline' | 'blocked' | 'unknown';
+  checked_at?: string;
+  reason?: string;
+}
+
 export interface NodePublic {
   id: number;
   name: string;
@@ -40,6 +46,9 @@ export interface NodePublic {
   is_active: boolean;
   is_blocked?: boolean;
   blocked_reason?: string;
+  online?: boolean;
+  latency_ms?: number;
+  server_status?: PublicNodeStatus;
   created_at: string;
 }
 

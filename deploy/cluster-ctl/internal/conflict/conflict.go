@@ -179,9 +179,10 @@ func (e *Engine) Analyze(res *probe.ProbeResult) *AnalysisReport {
 		}
 	}
 
-	// 4. Failed Services
+	// 4. Failed Services. Management transports are reported separately below
+	// with a more actionable explanation.
 	for _, svc := range res.Services {
-		if svc.Status == "failed" {
+		if svc.Status == "failed" && svc.Name != "avari-s0-transport" && svc.Name != "avari-s1-transport" {
 			report.Issues = append(report.Issues, Issue{
 				Code:            "service_failed",
 				Severity:        SeverityError,
@@ -195,7 +196,34 @@ func (e *Engine) Analyze(res *probe.ProbeResult) *AnalysisReport {
 		}
 	}
 
-	// 5. Requested protocol services must be installed and running on slave nodes.
+	// 5. Management transports on the Master must stay alive. A failed SSH
+	// forward silently breaks key operations and traffic policy fanout.
+	serviceStatus := make(map[string]probe.ServiceCheck, len(res.Services))
+	for _, svc := range res.Services {
+		serviceStatus[svc.Name] = svc
+	}
+	if e.NodeRole == "master" || e.NodeRole == "ingress_m0" {
+		for _, name := range []string{"avari-s0-transport", "avari-s1-transport"} {
+			svc, found := serviceStatus[name]
+			if !found || svc.Status == "not_installed" {
+				continue
+			}
+			if !svc.Active {
+				report.Issues = append(report.Issues, Issue{
+					Code:            "management_transport_down",
+					Severity:        SeverityWarning,
+					Title:           fmt.Sprintf("Management-транспорт %s не работает", name),
+					Description:     fmt.Sprintf("Служба %s установлена, но не активна (%s). Master может потерять управление Slave API.", name, svc.Status),
+					Recommendation:  fmt.Sprintf("Проверьте SSH-форвард и выполните systemctl restart %s; затем проверьте /health через локальный порт.", name),
+					AutoFixCommand:  fmt.Sprintf("systemctl restart %s", name),
+					CanAutoFix:      true,
+					AffectedService: name,
+				})
+			}
+		}
+	}
+
+	// 6. Requested protocol services must be installed and running on slave nodes.
 	if e.NodeRole != "master" {
 		protocolServices := map[string][]string{
 			"awg":           {"awg-quick@awg0"},
@@ -205,10 +233,6 @@ func (e *Engine) Analyze(res *probe.ProbeResult) *AnalysisReport {
 			"mieru":         {"mita"},
 			"vless":         {"avari-vless"},
 			"vless+reality": {"avari-vless"},
-		}
-		serviceStatus := make(map[string]probe.ServiceCheck, len(res.Services))
-		for _, svc := range res.Services {
-			serviceStatus[svc.Name] = svc
 		}
 		seen := make(map[string]bool)
 		for _, protocol := range e.ExpectedProtocols {
