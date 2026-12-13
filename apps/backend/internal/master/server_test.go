@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -2432,5 +2433,93 @@ func TestAdminNodePortProfileFlow(t *testing.T) {
 	}
 	if found.PortProfile != "classic_awg" || found.AWGPort != 443 || found.HysteriaPort != 8443 {
 		t.Fatalf("list node data mismatch: %+v", found)
+	}
+}
+
+func TestMieruRevokeFailureKeepsKeyAndReturnsBadGateway(t *testing.T) {
+	var failRevoke atomic.Bool
+	failRevoke.Store(true)
+	var revokeCalls atomic.Int32
+	slaveSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/clients":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"name":"client","config":"{}","protocol":"mieru","vpn_uri":"mierus://user:pass@s2.example.test:28443"}`))
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/v1/clients/"):
+			revokeCalls.Add(1)
+			if failRevoke.Load() {
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"error":"Mieru revocation not confirmed"}`))
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"success":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer slaveSrv.Close()
+
+	t.Setenv("ADMIN_USER", "Forve")
+	t.Setenv("ADMIN_PASSWORD", "AdminPass123!")
+	store, err := storage.NewSQLiteStorage(filepath.Join(t.TempDir(), "master.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	node, err := store.CreateNode(ctx, "Mieru Node", "direct", "DEU", "https://example.test", slaveSrv.URL, "slave-key", false, false, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	masterSrv := master.NewServer(master.Config{Port: "8080", JWTSecret: "test-jwt-secret-xyz"}, store)
+	handler := masterSrv.Handler()
+
+	loginBody, _ := json.Marshal(models.LoginRequest{Username: "Forve", Password: "AdminPass123!"})
+	req := httptest.NewRequest("POST", "/api/v1/auth/login", bytes.NewReader(loginBody))
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("admin login: %d %s", rec.Code, rec.Body.String())
+	}
+	var login models.LoginResponse
+	_ = json.NewDecoder(rec.Body).Decode(&login)
+
+	createBody, _ := json.Marshal(models.CreateKeyRequest{NodeID: node.ID, DeviceName: "mieru-revoke", Protocol: "mieru"})
+	req = httptest.NewRequest("POST", "/api/v1/keys", bytes.NewReader(createBody))
+	req.Header.Set("Authorization", "Bearer "+login.Token)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create Mieru key: %d %s", rec.Code, rec.Body.String())
+	}
+	var created map[string]any
+	_ = json.NewDecoder(rec.Body).Decode(&created)
+	keyID := int64(created["id"].(float64))
+
+	deleteKey := func() *httptest.ResponseRecorder {
+		req := httptest.NewRequest("DELETE", fmt.Sprintf("/api/v1/keys/%d", keyID), nil)
+		req.Header.Set("Authorization", "Bearer "+login.Token)
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := deleteKey(); rec.Code != http.StatusBadGateway {
+		t.Fatalf("unconfirmed Mieru revoke must return 502, got %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := store.GetClientConfigByID(ctx, keyID); err != nil {
+		t.Fatalf("failed revoke must keep key metadata for retry: %v", err)
+	}
+
+	failRevoke.Store(false)
+	if rec := deleteKey(); rec.Code != http.StatusOK {
+		t.Fatalf("retried Mieru revoke: %d %s", rec.Code, rec.Body.String())
+	}
+	if _, err := store.GetClientConfigByID(ctx, keyID); err == nil {
+		t.Fatal("confirmed revoke must delete key metadata")
+	}
+	if revokeCalls.Load() != 2 {
+		t.Fatalf("Slave revoke calls = %d, want 2", revokeCalls.Load())
 	}
 }

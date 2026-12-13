@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,7 @@ type MieruUser struct {
 	Name      string    `json:"name"`
 	Password  string    `json:"password"`
 	CreatedAt time.Time `json:"created_at"`
+	Pending   bool      `json:"pending,omitempty"`
 }
 
 // Store manages local client profiles and integration with Avari Server Gate.
@@ -34,6 +36,7 @@ type Store struct {
 	server         string
 	port           int
 	transport      string
+	managedStart   bool
 	httpClient     *http.Client
 	users          map[string]MieruUser
 }
@@ -47,6 +50,7 @@ type Config struct {
 	Server         string
 	Port           int
 	Transport      string
+	ManagedStart   bool
 }
 
 // NewStore creates and initializes a new Mieru user store.
@@ -78,8 +82,16 @@ func NewStore(cfg Config) (*Store, error) {
 		server:         cfg.Server,
 		port:           cfg.Port,
 		transport:      strings.ToUpper(cfg.Transport),
+		managedStart:   cfg.ManagedStart,
 		httpClient:     &http.Client{Timeout: 3 * time.Second},
 		users:          make(map[string]MieruUser),
+	}
+	st.httpClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }
+	if cfg.ManagedStart {
+		// A managed start waits for Mita readiness, so allow more than the
+		// short health-probe budget while still bounding every request.
+		st.httpClient.Transport = &http.Transport{}
+		st.httpClient.Timeout = 12 * time.Second
 	}
 
 	if err := st.load(); err != nil {
@@ -122,7 +134,9 @@ func (s *Store) getAdminToken() string {
 func (s *Store) CheckServiceRunning() bool {
 	// An authoritative admin response distinguishes a live proxy from an idle daemon.
 	token := s.getAdminToken()
-	req, err := http.NewRequest(http.MethodGet, s.adminURL+"/status", nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.adminURL+"/status", nil)
 	if err == nil {
 		if token != "" {
 			req.Header.Set("Authorization", "Bearer "+token)
@@ -179,7 +193,22 @@ func (s *Store) save() error {
 		return err
 	}
 
-	return os.WriteFile(s.filePath, data, 0600)
+	file, err := os.CreateTemp(filepath.Dir(s.filePath), ".mieru-users-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	defer file.Close()
+	if _, err := file.Write(data); err != nil {
+		return err
+	}
+	if err := file.Sync(); err != nil {
+		return err
+	}
+	if err := file.Close(); err != nil {
+		return err
+	}
+	return os.Rename(file.Name(), s.filePath)
 }
 
 // AddUser generates credentials for a user, registers them in Avari Server Gate,
@@ -189,6 +218,12 @@ func (s *Store) AddUser(ctx context.Context, name string) (*models.ClientRespons
 	defer s.mu.Unlock()
 
 	u, exists := s.users[name]
+	if s.managedStart {
+		if err := s.addManagedUser(ctx, name, u, exists); err != nil {
+			return nil, err
+		}
+		return s.buildResponse(s.users[name]), nil
+	}
 	if !exists {
 		// Generate 16 bytes secure random password
 		b := make([]byte, 16)
@@ -250,7 +285,7 @@ func (s *Store) GetUser(ctx context.Context, name string) (*models.ClientRespons
 	defer s.mu.RUnlock()
 
 	u, exists := s.users[name]
-	if !exists {
+	if !exists || u.Pending {
 		return nil, fmt.Errorf("mieru user %s not found", name)
 	}
 
@@ -262,13 +297,22 @@ func (s *Store) RemoveUser(ctx context.Context, name string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, exists := s.users[name]; !exists {
+	u, exists := s.users[name]
+	if !exists {
 		return nil
 	}
+	if s.managedStart || u.Pending {
+		if err := s.prepareManagedRemoval(ctx, u); err != nil {
+			return err
+		}
+	}
+	return s.removeUser(ctx, name)
+}
 
+func (s *Store) removeUser(ctx context.Context, name string) error {
 	// Keep local state until Avari Server Gate confirms deletion (404 means already absent).
 	token := s.getAdminToken()
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, fmt.Sprintf("%s/users/%s", s.adminURL, name), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.adminURL+"/users/"+url.PathEscape(name), nil)
 	if err != nil {
 		return fmt.Errorf("build avari-server-gate delete request: %w", err)
 	}
@@ -299,6 +343,9 @@ func (s *Store) ListUsers(ctx context.Context) ([]models.ClientListItem, error) 
 
 	res := make([]models.ClientListItem, 0, len(s.users))
 	for _, u := range s.users {
+		if u.Pending {
+			continue
+		}
 		res = append(res, models.ClientListItem{
 			Name:      u.Name,
 			CreatedAt: u.CreatedAt,

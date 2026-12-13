@@ -4,7 +4,12 @@ with open("/etc/avari-server-gate/token", encoding="utf-8") as f:
     token = f.read().strip()
 if not token:
     raise SystemExit("Gate token is empty")
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
 
 def call(method, path, body=None):
@@ -53,5 +58,6 @@ if not mita["proxy_running"]:
     if not isinstance(users, list):
         raise SystemExit("Gate config lacks users; refusing Mieru cold start")
     if not users:
-        raise SystemExit("Mieru needs a registered user for cold start; refusing to create an unregistered credential")
+        print("mieru_awaiting_first_user")
+        raise SystemExit(0)
     call("POST", "/service", {"action": "start"})

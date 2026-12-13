@@ -327,6 +327,12 @@ func (s *Server) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, 502, map[string]string{"error": "VLESS revoke failed"})
 		return
 	}
+	// Keep Mieru metadata until the node confirms removal, so a failed stop or
+	// Gate deletion stays visible and retryable instead of losing the key.
+	if err != nil && keyRecord.Protocol == "mieru" {
+		s.writeJSON(w, 502, map[string]string{"error": "Mieru revoke failed"})
+		return
+	}
 	if err := s.storage.DeleteClientConfig(r.Context(), id); err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
