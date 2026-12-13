@@ -1,3 +1,4 @@
+import { VlessUnavailableError } from '../utils/vlessDiagnostics';
 import { KeyNameConflictError } from '../utils/keyNames';
 import {
   User,
@@ -228,6 +229,10 @@ const realApi = {
       }),
     });
     if (res.status === 409) throw new KeyNameConflictError();
+    if (res.status === 503 && protocol === 'vless') {
+      const data = await res.json().catch(() => undefined);
+      throw new VlessUnavailableError(data?.reason);
+    }
     return handleResponse<ClientConfigDetail>(res);
   },
 

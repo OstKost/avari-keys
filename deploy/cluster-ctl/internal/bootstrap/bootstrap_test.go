@@ -148,8 +148,15 @@ func TestHysteriaBinaryVerificationPrecedesProvisionAndMasterRegistration(t *tes
 			} else if len(e.inputCalls) != 0 {
 				t.Fatalf("missing operator digest must fail before target verification, got %v", e.inputCalls)
 			}
-			if len(e.runCalls) != 3 {
+			wantPreflight := []string{
+				"uname -s -m", "which ip iptables || true", "ss -tulpn || netstat -tulpn || true",
+				"LC_ALL=C ufw status", "LC_ALL=C fail2ban-client get sshd actions",
+			}
+			if strings.Join(e.runCalls, "\n") != strings.Join(wantPreflight, "\n") {
 				t.Fatalf("only read-only preflight commands should run, got %v", e.runCalls)
+			}
+			if len(result.Warnings) != 1 || result.Warnings[0].Stage != "fail2ban_ssh_scope" {
+				t.Fatalf("bootstrap should retain its fail2ban warning: %+v", result.Warnings)
 			}
 			for _, command := range append(append([]string{}, e.runCalls...), e.inputCalls...) {
 				if strings.Contains(command, "/v1/hysteria/config") || strings.Contains(command, "systemctl enable") || strings.Contains(command, "bootstrap") {

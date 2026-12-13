@@ -27,6 +27,8 @@ type Backend interface {
 	Manage(context.Context, string, string) (*models.ClientResponse, error)
 }
 
+var errGateToken = errors.New("Gate token unavailable")
+
 const defaultGateURL = "http://127.0.0.1:9081/v1"
 const defaultGateTokenPath = "/etc/avari-server-gate/token"
 
@@ -103,7 +105,7 @@ func newGateStore(host, base, tokenPath string) (*gateStore, error) {
 func (s *gateStore) request(ctx context.Context, method, path string, body any, out any) (int, error) {
 	tokenBytes, err := os.ReadFile(s.tokenPath)
 	if err != nil || strings.TrimSpace(string(tokenBytes)) == "" {
-		return 0, errors.New("Gate token unavailable")
+		return 0, errGateToken
 	}
 	var payload io.Reader
 	if body != nil {
@@ -135,7 +137,23 @@ func (s *gateStore) request(ctx context.Context, method, path string, body any, 
 	return resp.StatusCode, nil
 }
 
+// Readiness preserves legacy and custom Backend implementations.
+func Readiness(ctx context.Context, backend Backend) (bool, models.VlessReason) {
+	if gate, ok := backend.(*gateStore); ok {
+		reason := gate.unavailableReason(ctx)
+		return reason == "", reason
+	}
+	if backend != nil && backend.Available(ctx) {
+		return true, ""
+	}
+	return false, models.VlessConfig
+}
+
 func (s *gateStore) Available(ctx context.Context) bool {
+	return s.unavailableReason(ctx) == ""
+}
+
+func (s *gateStore) unavailableReason(ctx context.Context) models.VlessReason {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	var status struct {
@@ -144,19 +162,40 @@ func (s *gateStore) Available(ctx context.Context) bool {
 		Configured bool `json:"configured"`
 		Port       int  `json:"port"`
 	}
-	if _, err := s.request(ctx, http.MethodGet, "/vless/status", nil, &status); err != nil || !status.Installed || !status.Active || !status.Configured || status.Port <= 0 || status.Port > 65535 {
-		return false
+	code, err := s.request(ctx, http.MethodGet, "/vless/status", nil, &status)
+	if err != nil {
+		return gateReadinessFailure(code, err)
+	}
+	if !status.Installed || !status.Active || !status.Configured || status.Port <= 0 || status.Port > 65535 {
+		return models.VlessConfig
 	}
 	conn, err := (&net.Dialer{Timeout: time.Second}).DialContext(ctx, "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(status.Port)))
 	if err != nil {
-		return false
+		return models.VlessListener
 	}
 	_ = conn.Close()
 	var clients struct {
 		Clients []string `json:"clients"`
 	}
-	_, err = s.request(ctx, http.MethodGet, "/vless/clients", nil, &clients)
-	return err == nil && clients.Clients != nil
+	code, err = s.request(ctx, http.MethodGet, "/vless/clients", nil, &clients)
+	if err != nil {
+		return gateReadinessFailure(code, err)
+	}
+	if clients.Clients == nil {
+		return models.VlessGateCapabilities
+	}
+	return ""
+}
+
+func gateReadinessFailure(code int, err error) models.VlessReason {
+	switch {
+	case errors.Is(err, errGateToken), code == http.StatusUnauthorized, code == http.StatusForbidden:
+		return models.VlessGateToken
+	case code == http.StatusNotFound, code == http.StatusMethodNotAllowed, code == http.StatusOK:
+		return models.VlessGateCapabilities
+	default:
+		return models.VlessGateUnavailable
+	}
 }
 
 func (s *gateStore) List() ([]models.ClientListItem, error) {

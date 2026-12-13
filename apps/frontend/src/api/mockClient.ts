@@ -1,3 +1,4 @@
+import { VlessUnavailableError } from '../utils/vlessDiagnostics';
 import { KeyNameConflictError, MAX_KEY_NAME_LENGTH, normalizeKeyName } from '../utils/keyNames';
 import {
   User,
@@ -893,6 +894,9 @@ export const mockApi = {
       throw new KeyNameConflictError();
     }
     const node = mockNodes.find((n) => n.id === nodeId);
+    if (protocol === 'vless' && node?.has_vless && !node.online) {
+      throw new VlessUnavailableError('slave_health');
+    }
     const nodeName = node ? node.name : 'Unknown Node';
     const nodeType = node ? node.type : 'direct';
     const id = Math.max(0, ...mockKeys.map(key => key.id)) + 1;
@@ -1224,6 +1228,7 @@ bandwidth:
         hysteria_available: Boolean(node.has_hysteria),
         mieru_available: Boolean(node.has_mieru),
         vless_available: Boolean(node.online && node.has_vless),
+        vless_reason: node.has_vless && !node.online ? 'slave_health' : undefined,
         version: '1.10.7',
       },
       stats: {

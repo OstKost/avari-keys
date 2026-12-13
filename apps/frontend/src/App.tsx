@@ -855,6 +855,7 @@ export default function App() {
                 keys={keys}
                 currentUser={currentUser}
                 onBack={() => navigateToTab('keys')}
+                onDiagnoseNode={currentUser?.role === 'admin' ? (id) => navigateToTab('nodes', false, id) : undefined}
                 onCreate={async (nodeId, devName, psk, proto) => {
                   await handleCreateKey(nodeId, devName, psk, proto);
                   navigateToTab('keys');

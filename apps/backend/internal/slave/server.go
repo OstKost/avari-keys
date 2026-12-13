@@ -250,9 +250,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		hyAvail = s.hysteria.CheckServiceRunning()
 	}
 	mAvail := false
-	vlessAvail := false
-	if s.vless != nil {
-		vlessAvail = s.vless.Available(r.Context())
+	vlessAvail, vlessReason := vless.Readiness(r.Context(), s.vless)
+	// Ordinary nodes without VLESS omit the field. Initialization failures
+	// on nodes configured for VLESS retain the config reason.
+	if s.vless == nil && os.Getenv("VLESS_ENABLED") != "1" {
+		vlessReason = ""
 	}
 	if s.mieru != nil {
 		mAvail = s.mieru.CheckServiceRunning()
@@ -264,6 +266,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		HysteriaAvailable: hyAvail,
 		MieruAvailable:    mAvail,
 		VlessAvailable:    vlessAvail,
+		VlessReason:       vlessReason,
 		Version:           version.Version,
 	})
 }

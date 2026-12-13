@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/OstKost/avari-keys-mvp/deploy/cluster-ctl/internal/masterclient"
+	"github.com/OstKost/avari-keys-mvp/deploy/cluster-ctl/internal/probe"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -65,13 +66,14 @@ type StepProgress struct {
 
 // Result contains full output of node bootstrapping.
 type Result struct {
-	Success      bool           `json:"success"`
-	NodeName     string         `json:"node_name"`
-	Host         string         `json:"host"`
-	RegisteredID string         `json:"registered_id,omitempty"`
-	Steps        []StepProgress `json:"steps"`
-	Logs         []string       `json:"logs"`
-	ErrorMessage string         `json:"error_message,omitempty"`
+	Success      bool                `json:"success"`
+	NodeName     string              `json:"node_name"`
+	Host         string              `json:"host"`
+	RegisteredID string              `json:"registered_id,omitempty"`
+	Steps        []StepProgress      `json:"steps"`
+	Logs         []string            `json:"logs"`
+	Warnings     []probe.DoctorCheck `json:"warnings,omitempty"`
+	ErrorMessage string              `json:"error_message,omitempty"`
 }
 
 // Executor abstracts remote SSH and local command execution.
@@ -1001,6 +1003,22 @@ func (o *Orchestrator) Execute(ctx context.Context, progressFn func(step StepPro
 				// verify critical ports free
 				out, _ := e.Run(ctx, "ss -tulpn || netstat -tulpn || true")
 				logMsg("Active ports audit captured (%d bytes)", len(out))
+				sshPort := o.cfg.SSHPort
+				if sshPort <= 0 {
+					sshPort = 22
+				}
+				auditCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				check := probe.CheckSSHBanScope(auditCtx, sshPort, func(ctx context.Context, name string, args ...string) (string, error) {
+					// The checker supplies literal command arguments and restricts
+					// the action name to letters, digits, hyphens and underscores.
+					output, err := e.Run(ctx, "LC_ALL=C "+name+" "+strings.Join(args, " "))
+					return strings.TrimSpace(output), err
+				})
+				logMsg("%s: %s", check.Stage, check.State)
+				if check.State != "ok" {
+					res.Warnings = append(res.Warnings, check)
+				}
 				return nil
 			},
 		},
