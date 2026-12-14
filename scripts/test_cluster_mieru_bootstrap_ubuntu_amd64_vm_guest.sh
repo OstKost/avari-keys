@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Disposable Ubuntu guest: real Mita behind Avari Server Gate, released Master
-# API, local staged Slave with managed Mieru start, and repeat bootstrap.
+# Disposable Ubuntu guest: real Mita behind Avari Server Gate, published or
+# locally built Master/Slave with managed Mieru start, and repeat bootstrap.
 set -Eeuo pipefail
 umask 077
 
@@ -26,7 +26,7 @@ echo "GUEST_ARCH=$(uname -m)"
 [[ -d /run/systemd/system ]] || fail "guest systemd is not running"
 mountpoint -q "$ART" || fail "artifact ISO is not mounted"
 
-for pair in "gate.sha256:gate-archive" "mita.sha256:mita.deb" "slave.sha256:avari-slave"; do
+for pair in "gate.sha256:gate-archive" "mita.sha256:mita.deb" "slave.sha256:avari-slave" "master.sha256:avari-master"; do
   expected="$(cat "$ART/${pair%%:*}")"
   file="${pair##*:}"
   actual="$(sha256sum "$ART/$file" | awk '{print $1}')"
@@ -37,7 +37,7 @@ for binary in avari-master avari-cluster-ctl; do
   [[ -f "$ART/$binary" ]] || fail "missing $binary"
   file "$ART/$binary" | grep -q 'ELF 64-bit LSB executable, x86-64' || fail "$binary is not Linux amd64 ELF"
 done
-echo "ARTIFACTS gate=v1.1.0 mita=v3.38.0 slave=local-staged master=local-build cluster-ctl=local-build"
+echo "ARTIFACTS gate=v1.1.0 mita=v3.38.0 slave=$(cat "$ART/slave-origin") master=$(cat "$ART/master-origin") cluster-ctl=local-build"
 
 mkdir -p /etc/mita /etc/avari-keys /opt/avari-keys/mieru
 cat > /etc/mita/server_config.json <<'JSON'

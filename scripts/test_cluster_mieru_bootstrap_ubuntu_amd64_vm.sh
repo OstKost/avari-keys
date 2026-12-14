@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Disposable TASK-099 Mieru E2E: real Mita + Gate, locally built Master/Slave/
-# cluster-ctl, ordinary Master key issuance, revocation and repeat bootstrap.
-# Uses its own Ubuntu overlay, CIDATA and artifact ISO; it never touches a
-# production node and does not change the shared Hysteria/VLESS runner.
+# Disposable TASK-099 Mieru E2E: real Mita + Gate, Master/Slave either built
+# locally or taken from a published release, ordinary Master key issuance,
+# revocation and repeat bootstrap. Uses its own Ubuntu overlay, CIDATA and
+# artifact ISO; it never touches a production node and does not change the
+# shared Hysteria/VLESS runner.
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 QEMU="${QEMU_X86_64:-/opt/homebrew/bin/qemu-system-x86_64}"
 QEMU_IMG="${QEMU_IMG:-/opt/homebrew/bin/qemu-img}"
@@ -24,16 +25,22 @@ MITA_SHA_URL="https://github.com/enfein/mieru/releases/download/v3.38.0/mita_3.3
 MAC="52:54:00:99:08:52"
 TIMEOUT_SECONDS="${AVARI_MIERU_E2E_TIMEOUT_SECONDS:-2400}"
 MODE="--preflight"
+RELEASE_TAG="${AVARI_RELEASE_TAG:-v1.20.0}"
+USE_RELEASE="${AVARI_USE_RELEASE_ARTIFACTS:-0}"
 
 fail() { printf 'BLOCKER: %s\n' "$*" >&2; exit 2; }
 usage() {
   cat <<'EOF'
-Usage: scripts/test_cluster_mieru_bootstrap_ubuntu_amd64_vm.sh [--preflight|--run]
+Usage: scripts/test_cluster_mieru_bootstrap_ubuntu_amd64_vm.sh [--preflight|--run|--run-release]
 
---preflight  Check local tools and pinned artifacts; do not download, build or boot.
---run        Verify the official Ubuntu 24.04 amd64 cloud image, Gate v1.1.0
-             and Mita 3.38.0, build Linux amd64 Master, Slave and cluster-ctl
-             from this tree, then run one disposable QEMU TCG VM.
+--preflight    Check local tools and pinned artifacts; do not download, build or boot.
+--run          Verify the official Ubuntu 24.04 amd64 cloud image, Gate v1.1.0
+               and Mita 3.38.0, build Linux amd64 Master, Slave and cluster-ctl
+               from this tree, then run one disposable QEMU TCG VM.
+--run-release  Use the published Master and Slave binaries from the release
+               selected by AVARI_RELEASE_TAG (default v1.20.0), verify them
+               against the release SHA256SUMS, build cluster-ctl locally, then
+               run the same disposable VM.
 
 The guest verifies every staged digest, installs the real Mita package, and
 runs `avari-cluster-ctl --node-add --protocols mieru` against an isolated
@@ -47,6 +54,7 @@ while (($#)); do
   case "$1" in
     --help|-h) usage; exit 0 ;;
     --preflight|--run) MODE="$1"; shift ;;
+    --run-release) MODE="--run"; USE_RELEASE=1; shift ;;
     *) usage >&2; exit 2 ;;
   esac
 done
@@ -67,10 +75,19 @@ for tool in uname shasum awk tar; do have "$tool"; done
 printf 'PREFLIGHT host=%s qemu=%s accel=tcg mac=%s network=restricted-user-no-hostfwd\n' \
   "$(uname -m)" "$("$QEMU" --version | head -n 1)" "$MAC"
 
+if [[ "$USE_RELEASE" != 0 && "$USE_RELEASE" != 1 ]]; then
+  fail "AVARI_USE_RELEASE_ARTIFACTS must be 0 or 1"
+fi
+
 if [[ "$MODE" == --preflight ]]; then
   [[ -f "$BASE" ]] && sha_ok "$UBUNTU_SHA256" "$BASE" || printf 'MISSING official Ubuntu base cache: %s\n' "$BASE"
   [[ -f "$GATE" ]] && sha_ok "$GATE_SHA" "$GATE" || printf 'MISSING Gate archive: %s\n' "$GATE"
   [[ -f "$MITA" ]] && sha_ok "$MITA_SHA" "$MITA" || printf 'MISSING Mita deb: %s\n' "$MITA"
+  if [[ "$USE_RELEASE" == 1 ]]; then
+    printf 'PLAN artifacts=published release_tag=%s download=avari-master-amd64,avari-slave-amd64,SHA256SUMS cluster_ctl=local-build\n' "$RELEASE_TAG"
+  else
+    printf 'PLAN artifacts=local-build components=master,slave,cluster-ctl\n'
+  fi
   printf 'PREFLIGHT_ONLY=PASS VM_STARTED=no\n'
   exit 0
 fi
@@ -127,22 +144,58 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-printf 'BUILD local Linux amd64 Slave, Master and cluster-ctl\n'
-(cd "$ROOT/apps/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$WORK/avari-slave" ./cmd/slave)
-(cd "$ROOT/apps/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$WORK/avari-master" ./cmd/master)
+printf 'BUILD local Linux amd64 cluster-ctl\n'
 (cd "$ROOT/deploy/cluster-ctl" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$WORK/avari-cluster-ctl" ./cmd)
+
+if [[ "$USE_RELEASE" == 1 ]]; then
+  REPO_SLUG="$(git -C "$ROOT" config --get remote.origin.url | sed -E 's#^git@github.com:##; s#^https://github.com/##; s#\.git$##')"
+  [[ "$REPO_SLUG" == */* ]] || fail "cannot derive GitHub repository from origin"
+  mkdir -p "$WORK/release"
+  printf 'DOWNLOAD published Master and Slave from %s %s\n' "$REPO_SLUG" "$RELEASE_TAG"
+  gh release download "$RELEASE_TAG" -R "$REPO_SLUG" \
+    -p avari-master-amd64 -p avari-slave-amd64 -p SHA256SUMS \
+    -D "$WORK/release" --clobber
+  verify_release_asset() {
+    local name="$1" expected actual
+    expected="$(awk -v n="$name" '$2 == n {print $1}' "$WORK/release/SHA256SUMS")"
+    [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || fail "release $RELEASE_TAG has no digest for $name"
+    actual="$(shasum -a 256 "$WORK/release/$name" | awk '{print $1}')"
+    [[ "$actual" == "$expected" ]] || fail "release digest mismatch: $name got=$actual expected=$expected"
+    printf 'PASS RELEASE_SHA256 tag=%s file=%s sha256=%s\n' "$RELEASE_TAG" "$name" "$actual"
+  }
+  verify_release_asset avari-master-amd64
+  verify_release_asset avari-slave-amd64
+  cp "$WORK/release/avari-master-amd64" "$WORK/avari-master"
+  cp "$WORK/release/avari-slave-amd64" "$WORK/avari-slave"
+  MASTER_ORIGIN="published $RELEASE_TAG"
+  SLAVE_ORIGIN="published $RELEASE_TAG"
+else
+  printf 'BUILD local Linux amd64 Master and Slave\n'
+  (cd "$ROOT/apps/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$WORK/avari-slave" ./cmd/slave)
+  (cd "$ROOT/apps/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$WORK/avari-master" ./cmd/master)
+  MASTER_ORIGIN="local-build"
+  SLAVE_ORIGIN="local-build"
+fi
+
 for binary in avari-slave avari-master avari-cluster-ctl; do
-  file "$WORK/$binary" | grep -q 'ELF 64-bit LSB executable, x86-64' || fail "$binary build is not Linux amd64 ELF"
+  file "$WORK/$binary" | grep -q 'ELF 64-bit LSB executable, x86-64' || fail "$binary is not Linux amd64 ELF"
 done
+# Downloaded release assets are not executable; the guest runs Master from the
+# read-only artifact ISO, so the mode must be fixed before the ISO is built.
+chmod 0755 "$WORK/avari-slave" "$WORK/avari-master" "$WORK/avari-cluster-ctl"
 SLAVE_SHA="$(shasum -a 256 "$WORK/avari-slave" | awk '{print $1}')"
-printf 'LOCAL_BUILD slave_sha256=%s master_sha256=%s cluster_ctl_sha256=%s\n' \
-  "$SLAVE_SHA" \
-  "$(shasum -a 256 "$WORK/avari-master" | awk '{print $1}')" \
+MASTER_SHA="$(shasum -a 256 "$WORK/avari-master" | awk '{print $1}')"
+printf 'ARTIFACT_ORIGIN master=%s slave=%s cluster_ctl=local-build\n' "$MASTER_ORIGIN" "$SLAVE_ORIGIN"
+printf 'ARTIFACT_SHA256 slave_sha256=%s master_sha256=%s cluster_ctl_sha256=%s\n' \
+  "$SLAVE_SHA" "$MASTER_SHA" \
   "$(shasum -a 256 "$WORK/avari-cluster-ctl" | awk '{print $1}')"
 
 mkdir -p "$WORK/seed" "$WORK/artifacts"
 cp "$WORK/avari-slave" "$WORK/avari-master" "$WORK/avari-cluster-ctl" "$WORK/artifacts/"
 printf '%s\n' "$SLAVE_SHA" > "$WORK/artifacts/slave.sha256"
+printf '%s\n' "$MASTER_SHA" > "$WORK/artifacts/master.sha256"
+printf '%s\n' "$SLAVE_ORIGIN" > "$WORK/artifacts/slave-origin"
+printf '%s\n' "$MASTER_ORIGIN" > "$WORK/artifacts/master-origin"
 cp "$GATE" "$WORK/artifacts/gate-archive"
 printf '%s\n' "$GATE_SHA" > "$WORK/artifacts/gate.sha256"
 cp "$MITA" "$WORK/artifacts/mita.deb"
