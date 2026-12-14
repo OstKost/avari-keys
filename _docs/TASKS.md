@@ -30,6 +30,7 @@
 | | | | | [TASK-103](./tasks/TASK-103-reconcile-s2-keys-after-rebuild.md) |
 | | | [TASK-104](./tasks/TASK-104-server-gate-protocol-client-compatibility.md) | | |
 | | | | | [TASK-105](./tasks/TASK-105-secure-idempotent-cluster-bootstrap.md), [TASK-100](./tasks/TASK-100-slave-protocol-health-false-positive.md) |
+| | | [TASK-124](./tasks/TASK-124-integration-release.md) | | |
 | | | [TASK-106](./tasks/TASK-106-server-gate-openapi-drift.md) | | |
 | | | [TASK-107](./tasks/TASK-107-hysteria-caddy-certificate-renewal.md) | | |
 | | | [TASK-108](./tasks/TASK-108-slave-loopback-bind.md) | | |
