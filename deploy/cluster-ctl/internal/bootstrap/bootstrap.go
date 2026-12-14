@@ -236,10 +236,10 @@ const (
 	serverGateReleaseRepo = "OstKost/avari-server-gate"
 	serverGateAsset       = "avari-server-gate-linux-amd64.tar.gz"
 	serverGateSHA256      = "5fac69e2e393eef9357b43be98634fda75d4936d2913ae6096c866d7a7c8e660"
-	avariKeysReleaseTag   = "v1.18.3"
+	avariKeysReleaseTag   = "v1.19.0"
 	avariKeysReleaseRepo  = "OstKost/avari-keys"
 	avariSlaveAsset       = "avari-slave-amd64"
-	avariSlaveSHA256      = "ffe52c9ef66d02103679d6747be1af4e8f19edc31ae19da789ad5b151709b04d"
+	avariSlaveSHA256      = "709c870fd67f70f1012321c640bbd7af9088bcdc0ee2a180c4e212d565748d89"
 )
 
 func loadPinnedAsset(ctx context.Context, path, envName, repo, tag, assetName, expectedSHA string) ([]byte, error) {
