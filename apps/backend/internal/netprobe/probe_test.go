@@ -2,12 +2,13 @@ package netprobe
 
 import (
 	"context"
-	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 	"net"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 )
 
 func TestTargetsRejectInvalidConfiguration(t *testing.T) {
@@ -61,19 +62,29 @@ func TestCheckIncludesIPAndDomainAndDetectsDNSMismatch(t *testing.T) {
 	p, _ := strconv.Atoi(port)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	result := Check(ctx, "test", Target{NodeID: 1, IP: "127.0.0.1", Domain: "localhost", Port: p})
+	target := Target{NodeID: 1, IP: "127.0.0.1", Domain: "vpn.example.test", Port: p}
+	result := check(ctx, "test", target, func(context.Context, string) ([]string, error) {
+		return []string{"127.0.0.2", "127.0.0.1"}, nil
+	})
 	if len(result.Checks) != 5 || result.Source != "test" || result.CheckedAt.IsZero() {
 		t.Fatalf("missing sample details: %+v", result)
 	}
 	for _, c := range result.Checks {
-		if c.Kind == "ip_tcp" && !c.OK {
-			t.Fatalf("IP TCP failed: %+v", c)
+		if strings.HasSuffix(c.Kind, "_tcp") && !c.OK {
+			t.Fatalf("TCP did not use the validated pin: %+v", c)
 		}
 	}
 	// A DNS mismatch must degrade the result even when TCP and ICMP work.
-	mismatch := Check(ctx, "test", Target{NodeID: 1, IP: "127.0.0.2", Domain: "localhost", Port: p})
-	if mismatch.State != "yellow" || mismatch.Checks[0].OK {
+	mismatch := check(ctx, "test", target, func(context.Context, string) ([]string, error) {
+		return []string{"127.0.0.2"}, nil
+	})
+	if mismatch.State != "yellow" || mismatch.Checks[0].OK || !mismatch.Checks[2].OK {
 		t.Fatalf("DNS mismatch was not reported: %+v", mismatch)
+	}
+	for _, c := range mismatch.Checks[3:] {
+		if c.OK || c.Error != mismatch.Checks[0].Error {
+			t.Fatalf("domain check ran after DNS rejected the pin: %+v", c)
+		}
 	}
 	if !strings.Contains(mismatch.Reason, "DNS не содержит") {
 		t.Fatalf("unexpected reason for DNS mismatch: %s", mismatch.Reason)

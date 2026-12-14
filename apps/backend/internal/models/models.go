@@ -75,22 +75,33 @@ type Node struct {
 
 // NodePublic represents safe node info for regular users.
 type NodePublic struct {
-	ID                int64     `json:"id"`
-	Name              string    `json:"name"`
-	Type              string    `json:"type"`
-	CountryCode       string    `json:"country_code"`
-	IsMobileOptimized bool      `json:"is_mobile_optimized"`
-	IsBackup          bool      `json:"is_backup"`
-	HasHysteria       bool      `json:"has_hysteria"`
-	HasMieru          bool      `json:"has_mieru"`
-	HasVless          bool      `json:"has_vless"`
-	PortProfile       string    `json:"port_profile,omitempty"`
-	AWGPort           int       `json:"awg_port,omitempty"`
-	HysteriaPort      int       `json:"hysteria_port,omitempty"`
-	IsActive          bool      `json:"is_active"`
-	IsBlocked         bool      `json:"is_blocked"`
-	BlockedReason     string    `json:"blocked_reason,omitempty"`
-	CreatedAt         time.Time `json:"created_at"`
+	ID                int64            `json:"id"`
+	Name              string           `json:"name"`
+	Type              string           `json:"type"`
+	CountryCode       string           `json:"country_code"`
+	IsMobileOptimized bool             `json:"is_mobile_optimized"`
+	IsBackup          bool             `json:"is_backup"`
+	HasHysteria       bool             `json:"has_hysteria"`
+	HasMieru          bool             `json:"has_mieru"`
+	HasVless          bool             `json:"has_vless"`
+	PortProfile       string           `json:"port_profile,omitempty"`
+	AWGPort           int              `json:"awg_port,omitempty"`
+	HysteriaPort      int              `json:"hysteria_port,omitempty"`
+	IsActive          bool             `json:"is_active"`
+	IsBlocked         bool             `json:"is_blocked"`
+	BlockedReason     string           `json:"blocked_reason,omitempty"`
+	Online            bool             `json:"online"`
+	LatencyMs         int64            `json:"latency_ms"`
+	ServerStatus      PublicNodeStatus `json:"server_status"`
+	CreatedAt         time.Time        `json:"created_at"`
+}
+
+// PublicNodeStatus is a sanitized runtime status for regular users. It never
+// contains internal probe errors, API URLs or other infrastructure details.
+type PublicNodeStatus struct {
+	State     string     `json:"state"` // online, degraded, offline, blocked, unknown
+	Reason    string     `json:"reason,omitempty"`
+	CheckedAt *time.Time `json:"checked_at,omitempty"`
 }
 
 // NodeWithStatus represents node with live connectivity & ping.

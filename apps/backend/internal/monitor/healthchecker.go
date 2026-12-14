@@ -807,9 +807,7 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 	h.mu.Unlock()
 }
 
-// GetLatestDashboardStats returns the latest telemetry snapshot (cached or generated).
-// publishHealth updates the API status before telemetry or diagnostics can block.
-func (h *HealthChecker) publishHealth(n models.Node, online bool, latency int64, health *models.HealthResponse, probeErr error, initial bool) bool {
+func makeServerStatus(n models.Node, online bool, health *models.HealthResponse) models.StatusDetail {
 	status := models.StatusDetail{State: "green", CheckedAt: time.Now().UTC()}
 	if n.IsBlocked {
 		status.State, status.Reason = "blocked", n.BlockedReason
@@ -821,6 +819,12 @@ func (h *HealthChecker) publishHealth(n models.Node, online bool, latency int64,
 	} else if health != nil && (!health.AWGAvailable || (n.HasHysteria && !health.HysteriaAvailable) || (n.HasMieru && !health.MieruAvailable) || (n.HasVless && !health.VlessAvailable)) {
 		status.State, status.Reason = "yellow", "API отвечает, но настроенная VPN-служба недоступна"
 	}
+	return status
+}
+
+// publishHealth updates the API status before telemetry or diagnostics can block.
+func (h *HealthChecker) publishHealth(n models.Node, online bool, latency int64, health *models.HealthResponse, probeErr error, initial bool) bool {
+	status := makeServerStatus(n, online, health)
 	h.mu.Lock()
 	h.serverStatuses[n.ID] = status
 	h.apiStatuses[n.ID] = makeAPIStatus(n.IsBlocked, online, health, probeErr)
@@ -1009,6 +1013,18 @@ func (h *HealthChecker) CheckAllNodes(ctx context.Context) ([]models.NodeWithSta
 	return res, nil
 }
 
+// GetNodeRuntimeStatus returns the last cached API and service status for a
+// node. The boolean result is false until the background checker has produced
+// at least one server sample.
+func (h *HealthChecker) GetNodeRuntimeStatus(id int64) (online bool, latencyMs int64, status models.StatusDetail, ok bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	online = h.nodeStates[id]
+	latencyMs = h.nodeLatencies[id]
+	status, ok = h.serverStatuses[id]
+	return
+}
+
 // GetNodeDetail returns complete runtime diagnostics, stats, egress and peers for a single node.
 func (h *HealthChecker) GetNodeDetail(ctx context.Context, id int64) (*models.NodeDetailResponse, error) {
 	if h.storage == nil {
@@ -1125,27 +1141,9 @@ func (h *HealthChecker) DiagnoseNode(ctx context.Context, id int64) (*models.Nod
 		}
 	}
 
-	var status models.StatusDetail
-	if isOnline {
-		status = models.StatusDetail{
-			State:     "green",
-			CheckedAt: time.Now().UTC(),
-			Reason:    fmt.Sprintf("Служба активна, время отклика API %d ms", latency),
-		}
-	} else if node.IsBlocked {
-		errMsg := "нет ответа по прямому маршруту из РФ"
-		status = models.StatusDetail{
-			State:     "blocked",
-			CheckedAt: time.Now().UTC(),
-			Reason:    fmt.Sprintf("Узел заблокирован: %s (%s)", node.BlockedReason, errMsg),
-		}
-	} else {
-		errMsg := "Сервер не отвечает на запросы Slave API"
-		status = models.StatusDetail{
-			State:     "red",
-			CheckedAt: time.Now().UTC(),
-			Reason:    errMsg,
-		}
+	status := makeServerStatus(*node, isOnline, health)
+	if status.State == "green" {
+		status.Reason = fmt.Sprintf("Служба активна, время отклика API %d ms", latency)
 	}
 	h.mu.Lock()
 	h.nodeStates[node.ID] = isOnline

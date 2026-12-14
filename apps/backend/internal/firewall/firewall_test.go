@@ -13,16 +13,17 @@ import (
 )
 
 type mockExecutor struct {
-	mu   sync.Mutex
-	runs [][]string
-	raws [][]string
+	mu     sync.Mutex
+	runs   [][]string
+	raws   [][]string
+	runErr error
 }
 
 func (m *mockExecutor) Run(ctx context.Context, name string, args ...string) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.runs = append(m.runs, append([]string{name}, args...))
-	return "", nil
+	return "", m.runErr
 }
 
 // Raw returns a non-zero exit code to simulate "rule/chain not found" checks.
@@ -123,6 +124,19 @@ func TestApplyOffClearsRules(t *testing.T) {
 	}
 	if !exec.contains("ipset", "destroy", ipsetName) {
 		t.Errorf("expected ipset destroy")
+	}
+}
+
+func TestFailedSoftApplyKeepsPreviousMode(t *testing.T) {
+	exec := &mockExecutor{runErr: errors.New("iptables failed")}
+	manager := NewManager(exec)
+	manager.resolve = noResolve
+
+	if response, err := manager.Apply(context.Background(), models.PolicySoft); err == nil || response.Applied {
+		t.Fatalf("expected soft apply failure, got response %+v and error %v", response, err)
+	}
+	if status := manager.Status(); status.Mode != models.PolicyOff || status.RulesCount != 0 || status.LastAppliedAt != "" {
+		t.Fatalf("unexpected status after failed soft apply: %+v", status)
 	}
 }
 

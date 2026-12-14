@@ -92,6 +92,11 @@ test.describe('Server Card Diagnostic Checks & Ports Inspection', () => {
     }
   });
 
+  test('shows a VLESS operator recommendation when Slave health is unavailable', async ({ page }) => {
+    await page.goto('/admin/nodes/3');
+    await expect(page.getByText('Проверьте маршрут к Slave и ответ /health.')).toBeVisible();
+  });
+
   test('displays verified hosts, ports, and protocols on Server Detail Page', async ({ page }) => {
     // Click on server title to open Server Detail Page
     const serverTitleLink = page.getByRole('button', { name: /Каскад M0 \(Москва\) -> S1/i }).first();
@@ -111,5 +116,19 @@ test.describe('Server Card Diagnostic Checks & Ports Inspection', () => {
     // Verify individual check cards show explicit Host and Port fields
     await expect(page.getByText(/Хост:/i).first()).toBeVisible();
     await expect(page.getByText(/Порт:/i).first()).toBeVisible();
+  });
+
+  test('shows Slave API states and check time in the list and details', async ({ page }) => {
+    for (const label of ['Доступен', 'Через резерв', 'Заблокирован', 'Нет свежих данных']) {
+      await expect(page.getByText(new RegExp(`^API: ${label}`)).first()).toBeVisible();
+    }
+
+    const failedAPI = page.getByText(/^API: Недоступен · Ошибка TLS/).first();
+    await expect(failedAPI).toBeVisible();
+    const checkedAt = await failedAPI.locator('time').getAttribute('datetime');
+    expect(checkedAt).toBeTruthy();
+
+    await page.getByRole('button', { name: /Каскад M0 \(Москва\) -> S4/i }).first().click();
+    await expect(page.getByText(/^API: Недоступен · Ошибка TLS/).locator('time')).toHaveAttribute('datetime', checkedAt!);
   });
 });

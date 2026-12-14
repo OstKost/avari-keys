@@ -54,6 +54,17 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Selected node is unavailable"})
 		return
 	}
+	if node.IsBlocked {
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Сервер временно недоступен для новых подключений. Выберите другой сервер."})
+		return
+	}
+	if s.healthChecker != nil {
+		online, _, _, ok := s.healthChecker.GetNodeRuntimeStatus(node.ID)
+		if ok && !online {
+			s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Сервер сейчас недоступен. Выберите другой сервер или повторите позже."})
+			return
+		}
+	}
 
 	user, err := s.storage.GetUserByID(r.Context(), claims.UserID)
 	if err != nil {
@@ -98,12 +109,6 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, 403, map[string]string{"error": "VLESS недоступен"})
 			return
 		}
-		health, err := slaveCli.CheckHealth(r.Context())
-		if err != nil || !health.VlessAvailable {
-			slog.Warn("key creation failed", "stage", "protocol_health", "node_id", node.ID, "protocol", proto)
-			s.writeJSON(w, 503, map[string]string{"error": "VLESS недоступен на ноде"})
-			return
-		}
 	} else if proto == "hysteria2" {
 		if !node.HasHysteria {
 			s.writeJSON(w, http.StatusBadRequest, map[string]string{
@@ -120,6 +125,32 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		proto = "awg"
+	}
+
+	// Fail fast when the API is unreachable or only the backup route answers.
+	// Mutations are never replayed to the backup (see TASK-095), so a health
+	// sample via backup cannot guarantee that CreateClient will succeed.
+	healthCtx, cancelHealth := context.WithTimeout(r.Context(), 5*time.Second)
+	health, healthErr := slaveCli.CheckHealth(healthCtx)
+	cancelHealth()
+	if healthErr != nil || health == nil || (health.Status != "" && health.Status != "ok") || health.ViaBackup {
+		reason := "unavailable"
+		if healthErr != nil {
+			reason = client.HealthFailureCategory(healthErr)
+		}
+		slog.Warn("key creation failed", "stage", "preflight_health", "node_id", node.ID, "protocol", proto, "reason", reason)
+		s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Сервер сейчас недоступен. Выберите другой сервер или повторите позже."})
+		return
+	}
+	if proto == "vless" {
+		if reason := vlessFailureReason(health, healthErr); reason != "" {
+			slog.Warn("key creation failed", "stage", "protocol_health", "node_id", node.ID, "protocol", proto, "reason", reason)
+			s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+				"error":  "VLESS недоступен на ноде. Выберите другой сервер или обратитесь к администратору.",
+				"reason": string(reason),
+			})
+			return
+		}
 	}
 
 	ref, err := vless.NewUUID()
@@ -316,29 +347,46 @@ func (s *Server) handleDeleteKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Delete from Slave
-	node, err := s.storage.GetNodeByID(r.Context(), keyRecord.NodeID)
-	if err == nil {
+	// Delete from Slave. A failed revoke must never remove the local record:
+	// otherwise the user sees a deleted key while the profile is still active.
+	force := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("force")), "true") && claims.Role == models.RoleAdmin
+
+	var revokeErr error
+	node, nodeErr := s.storage.GetNodeByID(r.Context(), keyRecord.NodeID)
+	if nodeErr != nil {
+		revokeErr = fmt.Errorf("node lookup failed: %w", nodeErr)
+	} else {
 		slaveCli := client.NewSlaveClient(node.APIURL, node.APIKey)
-		err = slaveCli.DeleteClient(r.Context(), keyRecord.ClientName, keyRecord.Protocol)
+		revokeErr = slaveCli.DeleteClient(r.Context(), keyRecord.ClientName, keyRecord.Protocol)
 	}
 
-	if err != nil && keyRecord.Protocol == "vless" {
-		s.writeJSON(w, 502, map[string]string{"error": "VLESS revoke failed"})
+	if revokeErr != nil && !force {
+		slog.Warn("key revoke failed", "key_id", id, "node_id", keyRecord.NodeID, "protocol", keyRecord.Protocol, "error", revokeErr)
+		s.writeJSON(w, http.StatusBadGateway, map[string]string{"error": "Не удалось отозвать ключ на сервере. Повторите позже."})
 		return
 	}
+	if revokeErr != nil {
+		slog.Warn("key force delete without remote revoke", "key_id", id, "node_id", keyRecord.NodeID, "protocol", keyRecord.Protocol, "error", revokeErr)
+	}
+
 	if err := s.storage.DeleteClientConfig(r.Context(), id); err != nil {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
 
-	s.logActivity(r, &claims.UserID, claims.Username, models.CategoryKeys, "key_delete", fmt.Sprintf("Отозван и удален VPN-ключ «%s» (%s)", keyRecord.DeviceName, keyRecord.ClientName))
+	message := "Key successfully deleted"
+	if force && revokeErr != nil {
+		s.logActivity(r, &claims.UserID, claims.Username, models.CategoryKeys, "key_force_delete", fmt.Sprintf("Принудительно удалена локальная запись ключа «%s» (%s); профиль на сервере мог остаться", keyRecord.DeviceName, keyRecord.ClientName))
+		message = "Локальная запись удалена. Профиль на сервере мог остаться."
+	} else {
+		s.logActivity(r, &claims.UserID, claims.Username, models.CategoryKeys, "key_delete", fmt.Sprintf("Отозван и удален VPN-ключ «%s» (%s)", keyRecord.DeviceName, keyRecord.ClientName))
+	}
 
 	s.invalidateDashboardCache()
 
 	s.writeJSON(w, http.StatusOK, models.GenericSuccessResponse{
 		Success: true,
-		Message: "Key successfully deleted",
+		Message: message,
 	})
 }
 

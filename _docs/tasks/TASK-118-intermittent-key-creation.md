@@ -89,3 +89,25 @@ iPhone 13, Pixel 5 и Desktop Chrome. `make check-ci` проверяет Go с
 `internal/master/translit.go`, `internal/client/slave_client.go`,
 `internal/runner/runner.go`, `internal/storage/sqlite.go`,
 `CreateKeyPage.tsx` и `TelegramMiniApp.tsx`.
+
+## Сверка публикации
+
+Исправление `9afd757` вошло в `origin/develop` через `2eec42f` и в тег
+`v1.18.3` (`e1ed7fb`). CI завершился успешно для
+[`develop` на `3c793ee`](https://github.com/OstKost/avari-keys/actions/runs/49125827757)
+и для [тега `v1.18.3`](https://github.com/OstKost/avari-keys/actions/runs/49128382337).
+Отдельный [запуск `main` для того же SHA](https://github.com/OstKost/avari-keys/actions/runs/49125827917)
+завершился ошибкой на шаге `Verify Slave APIs from Master` задания
+`post-deploy-smoke`. Сборка прошла. Пункт по ранее сообщённому рабочему отказу
+остаётся открытым до получения обезличенного события с временем,
+протоколом и HTTP-статусом.
+
+## Отдельная причина отказов на S2
+
+Диагностика 2026-12-13 показала, что часть отказов `POST /api/v1/keys` не
+связана с длиной или уникальностью имени: S2 был недоступен с M0/S0 по
+новому публичному адресу, Master ждал 35 секунд и возвращал `502`. Это
+сетевой сценарий и отсутствие health-gate, вынесенные в
+[TASK-120](./TASK-120-fail-closed-key-revoke-and-health-gate.md) и
+[TASK-123](./TASK-123-management-transport-resilience.md). Дефект длины и
+уникальности имён в этой задаче остаётся закрытым.

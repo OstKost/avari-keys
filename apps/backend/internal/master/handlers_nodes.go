@@ -1,6 +1,7 @@
 package master
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/auth"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/client"
@@ -22,7 +24,67 @@ func (s *Server) handleListActiveNodes(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 		return
 	}
+	if s.healthChecker != nil {
+		for i := range nodes {
+			online, latency, status, ok := s.healthChecker.GetNodeRuntimeStatus(nodes[i].ID)
+			if nodes[i].IsBlocked {
+				online = false
+				latency = 0
+			}
+			nodes[i].Online = online
+			nodes[i].LatencyMs = latency
+			nodes[i].ServerStatus = publicNodeStatus(nodes[i].IsBlocked, online, status, ok)
+		}
+	} else {
+		for i := range nodes {
+			nodes[i].ServerStatus = models.PublicNodeStatus{State: "unknown"}
+		}
+	}
 	s.writeJSON(w, http.StatusOK, nodes)
+}
+
+// publicNodeStatus converts internal monitor states into a sanitized public
+// status. It must not expose probe URLs, provider details or raw errors.
+func publicNodeStatus(blocked bool, online bool, status models.StatusDetail, ok bool) models.PublicNodeStatus {
+	if blocked {
+		return models.PublicNodeStatus{
+			State:  "blocked",
+			Reason: "Сервер временно недоступен для новых подключений",
+		}
+	}
+	if !ok {
+		if online {
+			return models.PublicNodeStatus{State: "online"}
+		}
+		return models.PublicNodeStatus{State: "unknown"}
+	}
+
+	out := models.PublicNodeStatus{}
+	if !status.CheckedAt.IsZero() {
+		checkedAt := status.CheckedAt
+		out.CheckedAt = &checkedAt
+	}
+	switch status.State {
+	case "green":
+		if online {
+			out.State = "online"
+		} else {
+			out.State = "offline"
+			out.Reason = "Сервер не отвечает"
+		}
+	case "yellow":
+		out.State = "degraded"
+		out.Reason = "Сервер работает с ограничениями"
+	case "red":
+		out.State = "offline"
+		out.Reason = "Сервер временно недоступен"
+	case "blocked":
+		out.State = "blocked"
+		out.Reason = "Сервер временно недоступен для новых подключений"
+	default:
+		out.State = "unknown"
+	}
+	return out
 }
 
 func (s *Server) handleGetTelegramProxies(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +146,72 @@ func (s *Server) handleAdminGetNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.writeJSON(w, http.StatusOK, detail)
+}
+
+// handleAdminVlessReadiness returns only protocol readiness, using the same
+// Slave contract as key creation. Explicit diagnostics via POST still refresh
+// the full node state and audit the action.
+func (s *Server) handleAdminVlessReadiness(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid node ID"})
+		return
+	}
+	node, err := s.storage.GetNodeByID(r.Context(), id)
+	if err != nil {
+		s.writeJSON(w, http.StatusNotFound, map[string]string{"error": "Node not found"})
+		return
+	}
+	result := struct {
+		Enabled        bool               `json:"vless_enabled"`
+		Available      bool               `json:"vless_available"`
+		Reason         models.VlessReason `json:"vless_reason,omitempty"`
+		Recommendation string             `json:"recommendation,omitempty"`
+	}{Enabled: node.HasVless && node.Type == "direct"}
+
+	if result.Enabled {
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		slave := client.NewSlaveClient(node.APIURL, node.APIKey)
+		health, err := slave.CheckHealth(ctx)
+		result.Reason = vlessFailureReason(health, err)
+		result.Available = result.Reason == ""
+		result.Recommendation = vlessRecommendation(result.Reason)
+	}
+	s.writeJSON(w, http.StatusOK, result)
+}
+
+func vlessFailureReason(health *models.HealthResponse, err error) models.VlessReason {
+	if err != nil || health == nil {
+		return models.VlessSlaveHealth
+	}
+	if health.VlessAvailable {
+		return ""
+	}
+	return health.VlessReason.Safe()
+}
+
+func vlessRecommendation(reason models.VlessReason) string {
+	switch reason {
+	case models.VlessConfig:
+		return "Check the VLESS configuration and Xray service."
+	case models.VlessGateUnavailable:
+		return "Check the local Server Gate API."
+	case models.VlessGateToken:
+		return "Check the Server Gate token and Slave read permissions."
+	case models.VlessGateCapabilities:
+		return "Check that Server Gate supports the VLESS client API."
+	case models.VlessListener:
+		return "Check the loaded Xray configuration and VLESS TCP listener."
+	case models.VlessXrayVersionIncompatible:
+		return "Check Xray against the supported client versions."
+	case models.VlessRealityTargetIncompatible:
+		return "Check the REALITY target and SNI against the verified configuration."
+	case models.VlessSlaveHealth:
+		return "Check the route to Slave and its /health endpoint."
+	default:
+		return ""
+	}
 }
 
 func (s *Server) handleAdminDiagnoseNode(w http.ResponseWriter, r *http.Request) {

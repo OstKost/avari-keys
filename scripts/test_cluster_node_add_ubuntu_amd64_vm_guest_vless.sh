@@ -187,8 +187,9 @@ echo "PASS isolated Master SQLite and trusted loopback TLS reverse proxy"
 export SSL_CERT_FILE="$G/master-test.crt"
 export HOME=/root
 export AVARI_SLAVE_BINARY=/mnt/avari-slave
-export AVARI_SLAVE_SHA256="$(cat /mnt/local-slave.sha256)"
-export AVARI_SERVER_GATE_SHA256="$GATE_SHA"
+if [[ "$GATE_CLASS" == LOCAL_STAGED_BUILD_NOT_RELEASE ]]; then
+  export AVARI_SERVER_GATE_SHA256="$GATE_SHA"
+fi
 NODE_NAME=task099-vless-smoke
 NODE_DOMAIN="$VLESS_SNI"
 PROTOCOLS=vless
@@ -271,9 +272,9 @@ if [[ "$NODE_RC" != 0 ]]; then
   systemctl show hysteria-server.service -p LoadState -p ActiveState -p SubState 2>/dev/null || true
   ss -ltn "( sport = :$VLESS_PORT )" 2>/dev/null || true
   if [[ -s /etc/avari-server-gate/token ]]; then
-    GATE_TOKEN="$(cat /etc/avari-server-gate/token)"
+    printf "Authorization: Bearer %s\n" "$(cat /etc/avari-server-gate/token)" >"$G/gate.header"
     curl -sS -o "$G/gate-capabilities.json" -w 'GATE_CAPABILITIES_AUTH_HTTP=%{http_code}\n' \
-      -H "Authorization: Bearer $GATE_TOKEN" http://127.0.0.1:9081/v1/capabilities || true
+      -H "@$G/gate.header" http://127.0.0.1:9081/v1/capabilities || true
     python3 - "$G/gate-capabilities.json" <<'PY'
 import json,sys
 try:
@@ -282,7 +283,6 @@ try:
 except Exception:
     pass
 PY
-    unset GATE_TOKEN
   fi
   exit "$NODE_RC"
 fi
@@ -293,10 +293,9 @@ else
 fi
 echo "NODE_ADD_RESULT=PASS exit=0"
 
-GATE_TOKEN="$(cat /etc/avari-server-gate/token)"
-curl -fsS -H "Authorization: Bearer $GATE_TOKEN" \
+printf "Authorization: Bearer %s\n" "$(cat /etc/avari-server-gate/token)" >"$G/gate.header"
+curl -fsS -H "@$G/gate.header" \
   http://127.0.0.1:9081/v1/capabilities >"$G/gate-capabilities.json"
-unset GATE_TOKEN
 python3 - "$G/gate-capabilities.json" <<'PY'
 import json,sys
 c=json.load(open(sys.argv[1]))
@@ -349,41 +348,32 @@ if sys.argv[2]=='true' and h.get('hysteria_available') is not True:
 print('PASS Slave /health vless_available=true'+(' hysteria_available=true' if sys.argv[2]=='true' else ''))
 PY
 echo "PASS Xray systemd service and TCP listener active"
-# The bootstrap config was checked above against the requested DNS Dest and
-# SNI. Only the disposable test guest gets this numeric loopback Dest override.
+# Fence the disposable Reality fixture to loopback in a single Xray restart.
 python3 - "$VLESS_SNI" <<'PY'
 import json,sys
 p='/etc/xray/config.json'
 c=json.load(open(p))
-i=c['inbounds'][0]
+ins=[i for i in c.get('inbounds',[]) if i.get('protocol')=='vless']
+if len(ins)!=1: raise SystemExit('FAIL cannot isolate test VLESS inbound')
+i=ins[0]
 r=i['streamSettings']['realitySettings']
 expected=sys.argv[1]+':443'
 if r.get('dest')!=expected or sys.argv[1] not in r.get('serverNames',[]):
     raise SystemExit('FAIL staged bootstrap Reality Dest/SNI changed before test isolation')
 r['dest']='127.0.0.1:443'
-json.dump(c,open(p,'w',encoding='utf-8'))
-print('TEST_REALITY_DEST_OVERRIDE=127.0.0.1:443 TEST_REALITY_SNI='+sys.argv[1]+' scope=disposable-guest-only')
-PY
-/usr/local/bin/xray run -test -config /etc/xray/config.json >/dev/null 2>&1 || { echo "FAIL numeric loopback Reality Dest validation"; exit 1; }
-systemctl restart xray.service
-systemctl is-active --quiet xray.service
-# Match the real VLESS compatibility harness: keep the inbound loopback-only
-# and restrict the staged Xray freedom outbound to the local HTTP target.
-python3 - <<'PY'
-import json
-p='/etc/xray/config.json'
-c=json.load(open(p))
-ins=[i for i in c.get('inbounds',[]) if i.get('protocol')=='vless']
-if len(ins)!=1: raise SystemExit('FAIL cannot isolate test VLESS inbound')
-ins[0]['listen']='127.0.0.1'
+i['listen']='127.0.0.1'
 c['routing']={'rules':[{'type':'field','network':'tcp','outboundTag':'direct'}]}
 c['outbounds']=[{'protocol':'freedom','tag':'direct','settings':{'finalRules':[{'action':'allow','ip':['127.0.0.1/32']}]}}]
+c.setdefault('log',{})['loglevel']='debug'
 json.dump(c,open(p,'w',encoding='utf-8'))
+print('TEST_REALITY_DEST_OVERRIDE=127.0.0.1:443 TEST_REALITY_SNI='+sys.argv[1]+' scope=disposable-guest-only')
 print('PASS test-only Xray loopback inbound and loopback-only outbound fence')
 PY
 /usr/local/bin/xray run -test -config /etc/xray/config.json >/dev/null 2>&1 || { echo "FAIL Xray test-only loopback fence validation"; exit 1; }
 systemctl restart xray.service
 systemctl is-active --quiet xray.service
+# Count Gate lifecycle restarts independently of the disposable fixture setup.
+systemctl reset-failed xray.service
 printf 'TEST_XRAY_CONFIGURED_BIND=%s\n' "$(python3 -c 'import json; print(json.load(open("/etc/xray/config.json"))["inbounds"][0].get("listen",""))')"
 ss -ltn "sport = :$VLESS_PORT" || true
 
@@ -425,6 +415,58 @@ USER_TOKEN="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).ge
 [[ -n "$USER_TOKEN" ]] || { echo "FAIL test-user login"; exit 1; }
 printf 'Authorization: Bearer %s\n' "$USER_TOKEN" >"$G/user.header"
 unset USER_TOKEN TEST_USER_PASSWORD
+create_second_key() {
+  local protocol="$1" response="$2" code
+  printf '{"node_id":%s,"device_name":"task099-%s-second","protocol":"%s"}' "$NODE_ID" "$protocol" "$protocol" >"$G/second-key-request.json"
+  code="$(curl -sS --cacert "$G/master-test.crt" -o "$response" -w '%{http_code}' \
+    -H "@$G/user.header" -H 'Content-Type: application/json' --data-binary @"$G/second-key-request.json" \
+    https://master.task099.test:18443/api/v1/keys)"
+  [[ "$code" == 201 ]] || { echo "FAIL second $protocol key creation HTTP=$code"; exit 1; }
+}
+
+revoke_master_key() {
+  local response="$1" key_id code
+  key_id="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$response")"
+  code="$(curl -sS --cacert "$G/master-test.crt" -o /dev/null -w '%{http_code}' \
+    -H "@$G/user.header" -X DELETE "https://master.task099.test:18443/api/v1/keys/$key_id")"
+  [[ "$code" == 200 ]] || { echo "FAIL Master test key revoke HTTP=$code"; exit 1; }
+}
+
+write_hysteria_client() {
+  python3 - "$1" "$2" "$G/hysteria-test.crt" <<'PY'
+import json,sys
+from urllib.parse import unquote,urlsplit,parse_qs
+response=json.load(open(sys.argv[1])); uri=urlsplit(response.get('vpn_uri',''))
+credential=unquote(uri.username or uri.password or '')
+if uri.scheme!='hysteria2' or not credential or not uri.hostname or not uri.port:
+    raise SystemExit('FAIL Master Hysteria profile is not a usable hysteria2 URI')
+sni=parse_qs(uri.query).get('sni',[uri.hostname])[0]
+if sni!='hysteria.task099.test': raise SystemExit('FAIL Hysteria profile SNI does not match test TLS certificate')
+def q(value): return json.dumps(value)
+yaml='server: '+q(uri.hostname+':'+str(uri.port))+'\nauth: '+q(credential)+'\ntls:\n  sni: '+q(sni)+'\n  insecure: false\n  ca: '+q(sys.argv[3])+'\nsocks5:\n  listen: "127.0.0.1:21080"\n  disableUDP: true\n'
+open(sys.argv[2],'w',encoding='utf-8').write(yaml)
+PY
+}
+
+probe_hysteria() {
+  /usr/local/bin/hysteria client -c "$1" >"$G/hysteria-client.log" 2>&1 &
+  HY_CLIENT_PID=$!
+  local result=1
+  for _ in $(seq 1 20); do
+    if ss -H -ltn '( sport = :21080 )' | grep -q ':21080'; then
+      /usr/local/bin/vless-node-add-probe probe --socks 127.0.0.1:21080 --target 127.0.0.1:18081 \
+        --body local-hysteria-target --timeout 10s && result=0
+      break
+    fi
+    kill -0 "$HY_CLIENT_PID" 2>/dev/null || break
+    sleep 1
+  done
+  kill "$HY_CLIENT_PID" 2>/dev/null || true
+  wait "$HY_CLIENT_PID" 2>/dev/null || true
+  HY_CLIENT_PID=""
+  return "$result"
+}
+
 if [[ "$HAS_HYSTERIA" == true ]]; then
   python3 - "$G/hysteria-key-request.json" "$NODE_ID" <<'PY'
 import json,sys
@@ -434,42 +476,12 @@ PY
     -H "@$G/user.header" -H 'Content-Type: application/json' --data-binary @"$G/hysteria-key-request.json" \
     https://master.task099.test:18443/api/v1/keys)"
   [[ "$hy_key_code" == 201 ]] || { echo "FAIL Master Hysteria key creation HTTP=$hy_key_code"; exit 1; }
-  python3 - "$G/hysteria-key-response.json" "$G/hysteria-client.yaml" "$G/hysteria-test.crt" <<'PY'
-import json,sys
-from urllib.parse import unquote,urlsplit,parse_qs
-response=json.load(open(sys.argv[1])); uri=urlsplit(response.get('vpn_uri',''))
-credential=unquote(uri.username or uri.password or '')
-if uri.scheme!='hysteria2' or not credential or not uri.hostname or not uri.port:
-    raise SystemExit('FAIL Master Hysteria profile is not a usable hysteria2 URI')
-sni=parse_qs(uri.query).get('sni',[uri.hostname])[0]
-def q(value): return json.dumps(value)
-yaml='server: '+q(uri.hostname+':'+str(uri.port))+'\nauth: '+q(credential)+'\ntls:\n  sni: '+q(sni)+'\n  insecure: false\n  ca: '+q(sys.argv[3])+'\nsocks5:\n  listen: "127.0.0.1:21080"\n  disableUDP: true\n'
-open(sys.argv[2],'w',encoding='utf-8').write(yaml)
-print('PASS Master issued Hysteria profile parsed for local QUIC; credentials not printed')
-print('HYSTERIA_PROFILE_URI_HOST='+uri.hostname+' port='+str(uri.port)+' sni_matches_cert='+str(sni=='hysteria.task099.test').lower())
-if sni!='hysteria.task099.test': raise SystemExit('FAIL Hysteria profile SNI does not match test TLS certificate')
-PY
-  /usr/local/bin/hysteria version >/dev/null
-  /usr/local/bin/hysteria client -c "$G/hysteria-client.yaml" >"$G/hysteria-client.log" 2>&1 &
-  HY_CLIENT_PID=$!
-  hy_listener=0
-  for _ in $(seq 1 20); do
-    if ss -ltn '( sport = :21080 )' | grep -q ':21080'; then hy_listener=1; break; fi
-    kill -0 "$HY_CLIENT_PID" 2>/dev/null || break
-    sleep 1
-  done
-  [[ "$hy_listener" == 1 ]] || { echo "FAIL Hysteria SOCKS listener failed to start"; tail -n 12 "$G/hysteria-client.log"; exit 1; }
-  if /usr/local/bin/vless-node-add-probe probe --socks 127.0.0.1:21080 --target 127.0.0.1:18081 \
-      --body local-hysteria-target --timeout 10s; then
-    echo "PASS HYSTERIA_QUIC_SOCKS_GET_AFTER_ISSUE status=200 body=local-hysteria-target"
-  else
-    echo "FAIL HYSTERIA_QUIC_SOCKS_GET_AFTER_ISSUE"
-    tail -n 20 "$G/hysteria-client.log" | sed -E 's/[A-Za-z0-9_-]{43,}/[KEY_REDACTED]/g'
-    exit 1
-  fi
-  kill "$HY_CLIENT_PID" 2>/dev/null || true
-  wait "$HY_CLIENT_PID" 2>/dev/null || true
-  HY_CLIENT_PID=""
+  create_second_key hysteria2 "$G/hysteria-second-response.json"
+  write_hysteria_client "$G/hysteria-key-response.json" "$G/hysteria-client.yaml"
+  write_hysteria_client "$G/hysteria-second-response.json" "$G/hysteria-second-client.yaml"
+  probe_hysteria "$G/hysteria-client.yaml"
+  probe_hysteria "$G/hysteria-second-client.yaml"
+  echo "PASS HYSTERIA_TWO_QUIC_GETS_AFTER_ISSUE status=200"
 fi
 python3 - "$G/key-request.json" "$NODE_ID" <<'PY'
 import json,sys
@@ -481,17 +493,41 @@ key_code="$(curl -sS --cacert "$G/master-test.crt" -o "$G/key-response.json" -w 
 [[ "$key_code" == 201 ]] || { echo "FAIL VLESS key creation HTTP=$key_code"; exit 1; }
 CLIENT_NAME="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("client_name",""))' "$G/key-response.json")"
 [[ "$CLIENT_NAME" == vless_* ]] || { echo "FAIL Master returned no generated VLESS client name"; exit 1; }
-GATE_TOKEN="$(cat /etc/avari-server-gate/token)"
-curl -fsS -H "Authorization: Bearer $GATE_TOKEN" http://127.0.0.1:9081/v1/vless/clients >"$G/vless-clients-after-issue.json"
-unset GATE_TOKEN
+printf "Authorization: Bearer %s\n" "$(cat /etc/avari-server-gate/token)" >"$G/gate.header"
+curl -fsS -H "@$G/gate.header" http://127.0.0.1:9081/v1/vless/clients >"$G/vless-clients-after-issue.json"
 python3 - "$G/vless-clients-after-issue.json" "$CLIENT_NAME" <<'PY'
 import json,sys
 d=json.load(open(sys.argv[1])); names=d.get('clients',[])
 if sys.argv[2] not in names: raise SystemExit('FAIL Gate does not list the Master-issued VLESS client')
 print('PASS Gate lists the Master-issued VLESS client before traffic probe')
 PY
+python3 - "$G/master.sqlite" "$NODE_ID" "$CLIENT_NAME" <<'PY'
+import os, sqlite3, stat, sys, urllib.error, urllib.request
+env_path = '/etc/avari-keys/slave.env'
+if stat.S_IMODE(os.stat(env_path).st_mode) != 0o600 or os.stat(env_path).st_uid != 0:
+    raise SystemExit('FAIL Slave env must have root ownership and mode 0600')
+with sqlite3.connect(f'file:{sys.argv[1]}?mode=ro', uri=True) as db:
+    api_url, api_key = db.execute('SELECT api_url, api_key FROM nodes WHERE id = ?', (int(sys.argv[2]),)).fetchone()
+with open(env_path) as source:
+    configured_key = next(line.strip().partition('=')[2] for line in source if line.startswith('SLAVE_API_KEY='))
+if not api_key or api_key != configured_key or api_url != 'http://127.0.0.1:8081':
+    raise SystemExit('FAIL Master node URL or API key does not match the Slave')
+url = f'{api_url}/api/v1/clients/{sys.argv[3]}?protocol=vless'
+try:
+    urllib.request.urlopen(url, timeout=5).close()
+except urllib.error.HTTPError as error:
+    if error.code not in (401, 403):
+        raise SystemExit(f'FAIL unauthenticated Slave request returned HTTP {error.code}')
+else:
+    raise SystemExit('FAIL unauthenticated Slave request succeeded')
+with urllib.request.urlopen(urllib.request.Request(url, headers={'X-API-Key': api_key}), timeout=5) as response:
+    if response.status != 200:
+        raise SystemExit('FAIL stored Master API key was rejected')
+print('PASS MASTER_SLAVE_REGISTRATION_MATCH protected_profile=200 env_mode=0600')
+PY
 
-python3 - "$G/key-response.json" "$G/vless-client.json" "$VLESS_PORT" <<'PY'
+write_vless_client() {
+python3 - "$1" "$2" "$VLESS_PORT" <<'PY'
 import json,sys
 from urllib.parse import urlparse,parse_qs
 r=json.load(open(sys.argv[1])); uri=urlparse(r.get('vpn_uri',''))
@@ -539,6 +575,17 @@ print('PASS Master URI UUID/flow match exactly one active server Xray client')
 json.dump(client,open(sys.argv[2],'w',encoding='utf-8'))
 print('PASS Master issued VLESS Reality key with URI SNI/publicKey/shortId/fingerprint/flow; credential not printed')
 PY
+}
+create_second_key vless "$G/vless-second-response.json"
+write_vless_client "$G/key-response.json" "$G/vless-client.json"
+write_vless_client "$G/vless-second-response.json" "$G/vless-second-client.json"
+python3 - "$G/vless-client.json" "$G/vless-second-client.json" <<'PY'
+import json,sys
+ids = [json.load(open(path))['outbounds'][0]['settings']['vnext'][0]['users'][0]['id'] for path in sys.argv[1:]]
+if ids[0] == ids[1]:
+    raise SystemExit('FAIL Master issued identical VLESS UUIDs')
+print('PASS VLESS_UUIDS_DISTINCT')
+PY
 python3 - "$G/reality-baseline.json" "$G/vless-client.json" "$VLESS_SNI" <<'PY'
 import hashlib,json,sys
 baseline=json.load(open(sys.argv[1]))
@@ -559,25 +606,15 @@ if not unchanged or reality.get('dest')!='127.0.0.1:443' or inbound.get('listen'
     raise SystemExit('FAIL guest Xray config differs from the verified bootstrap Reality identity or expected isolation fields')
 print('VLESS_CONFIG_DIFF dest='+sys.argv[3]+':443->127.0.0.1:443 listen=guest-default->127.0.0.1 outbound_fence=127.0.0.1/32 reality_identity=UNCHANGED master_profile=UNCHANGED')
 PY
-if ! /usr/local/bin/xray run -test -config "$G/vless-client.json" >"$G/xray-client-test.log" 2>&1; then
+if ! /usr/local/bin/xray run -test -config "$G/vless-client.json" >"$G/xray-client-test.log" 2>&1 ||
+   ! /usr/local/bin/xray run -test -config "$G/vless-second-client.json" >"$G/xray-client-test.log" 2>&1; then
   echo "FAIL official Xray rejected client config generated from Master URI"
   sed -E 's/[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}/[UUID_REDACTED]/g; s/[A-Za-z0-9_-]{43,}/[KEY_REDACTED]/g' "$G/xray-client-test.log" | tail -n 12
   exit 1
 fi
 echo "PASS official Xray validated the Master URI client config"
-# Enable test-only Xray diagnostics without changing Reality transport parameters.
-python3 - <<'PY'
-import json
-p='/etc/xray/config.json'
-c=json.load(open(p))
-c.setdefault('log',{})['loglevel']='debug'
-json.dump(c,open(p,'w',encoding='utf-8'))
-PY
-echo "TEST_XRAY_LOGLEVEL=debug scope=disposable-guest-only Reality transport parameters unchanged"
-systemctl restart xray.service
-systemctl is-active --quiet xray.service
 start_vless_client() {
-  /usr/local/bin/xray run -config "$G/vless-client.json" >"$G/xray-client.log" 2>&1 &
+  /usr/local/bin/xray run -config "${1:-$G/vless-client.json}" >"$G/xray-client.log" 2>&1 &
   VLESS_CLIENT_PID=$!
   for _ in $(seq 1 20); do
     if ss -ltn '( sport = :21081 )' | grep -q ':21081'; then return 0; fi
@@ -596,9 +633,9 @@ report_xray_diagnostics() {
   echo "VLESS_DIAGNOSTIC Go-httptest-fixture-log-begin"
   tail -n 20 "$G/reality-dest.log" 2>/dev/null || true
   echo "VLESS_DIAGNOSTIC endpoint-connectivity"
-  python3 - <<'PY'
-import socket
-for label,addr in [('reality',('127.0.0.1',443)),('target',('127.0.0.1',18082)),('server',('127.0.0.1',24443))]:
+  python3 - "$VLESS_PORT" <<'PY'
+import socket,sys
+for label,addr in [('reality',('127.0.0.1',443)),('target',('127.0.0.1',18082)),('server',('127.0.0.1',int(sys.argv[1])))]:
     try:
         s=socket.create_connection(addr,timeout=1); s.close(); print('VLESS_DIAGNOSTIC_CONNECT %s=PASS'%label)
     except Exception as e:
@@ -618,6 +655,13 @@ probe_socks_http() {
   /usr/local/bin/vless-node-add-probe probe \
     --socks 127.0.0.1:21081 --target 127.0.0.1:18082 --timeout 7s
 }
+probe_vless_profile() {
+  start_vless_client "$1" || { report_xray_diagnostics; exit 1; }
+  probe_socks_http || { report_xray_diagnostics; exit 1; }
+  kill "$VLESS_CLIENT_PID" 2>/dev/null || true
+  wait "$VLESS_CLIENT_PID" 2>/dev/null || true
+  VLESS_CLIENT_PID=""
+}
 start_vless_client || { echo "FAIL Xray client SOCKS listener failed"; report_xray_diagnostics; exit 1; }
 if probe_socks_http; then
   REALITY_HTTP_GET_TOTAL="$(grep -c '^REALITY_DEST_REQUEST ' "$G/reality-dest.log" || true)"
@@ -633,11 +677,12 @@ fi
 kill "$VLESS_CLIENT_PID" 2>/dev/null || true
 wait "$VLESS_CLIENT_PID" 2>/dev/null || true
 VLESS_CLIENT_PID=""
+probe_vless_profile "$G/vless-second-client.json"
+echo "PASS VLESS_TWO_SOCKS_GETS_AFTER_ISSUE status=200"
 
 if [[ "$HAS_HYSTERIA" == true ]]; then
-  GATE_TOKEN="$(cat /etc/avari-server-gate/token)"
-  curl -fsS -H "Authorization: Bearer $GATE_TOKEN" http://127.0.0.1:9081/v1/vless/clients >"$G/vless-clients-before-repeat.json"
-  unset GATE_TOKEN
+  printf "Authorization: Bearer %s\n" "$(cat /etc/avari-server-gate/token)" >"$G/gate.header"
+  curl -fsS -H "@$G/gate.header" http://127.0.0.1:9081/v1/vless/clients >"$G/vless-clients-before-repeat.json"
   curl -fsS --cacert "$G/master-test.crt" -H "@$G/admin.header" \
     https://master.task099.test:18443/api/v1/admin/users >"$G/master-users-before-repeat.json"
   HY_USERS_PATH="$(systemctl show avari-slave.service -p Environment --value | tr ' ' '\n' | sed -n 's/^HYSTERIA_USERS_PATH=//p' | head -n 1)"
@@ -653,13 +698,14 @@ if not state['vless_clients'] or not state['hysteria_users']:
 json.dump(state,open(sys.argv[4],'w',encoding='utf-8'),sort_keys=True)
 print('PROTOCOL_USERS_BEFORE_REPEAT vless_clients=%d hysteria_users=%d master_accounts=%d' % (len(state['vless_clients']),len(state['hysteria_users']),len(state['master_accounts'])))
 PY
-  exec 5<"$ADMIN_PASSWORD_FILE"
+  python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$G/admin-login-response.json" >"$G/admin-token"
+  exec 5<"$G/admin-token"
   set +e
   /mnt/avari-cluster-ctl --node-add --host "$GUEST_IP" \
     --node-name "$NODE_NAME" --role direct --country TST \
     --domain "$NODE_DOMAIN" --api-url http://127.0.0.1:8081 \
     --port-profile classic_awg --protocols "$PROTOCOLS" \
-    --master-url https://master.task099.test:18443 --master-user Forve --master-password-fd 5 \
+    --master-url https://master.task099.test:18443 --master-token-fd 5 \
     --server-gate-archive /mnt/gate-archive --vless-port "$VLESS_PORT" \
     --vless-sni "$VLESS_SNI" --vless-xray-sha256 "$XRAY_SHA" \
     "${HYSTERIA_NODE_ARGS[@]}" >"$G/node-add-repeat.log" 2>&1
@@ -672,9 +718,8 @@ PY
   NODE_ID_REPEAT="$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); rows=d if isinstance(d,list) else d.get("nodes",[]); found=[x for x in rows if x.get("name")==sys.argv[2]]; print(found[0].get("id","") if len(found)==1 else "")' "$G/nodes-repeat.json" "$NODE_NAME")"
   [[ "$NODE_ID_REPEAT" == "$NODE_ID" ]] || { echo "FAIL Master node ID changed first=$NODE_ID second=$NODE_ID_REPEAT"; exit 1; }
   echo "MASTER_NODE_ID_SECOND=$NODE_ID_REPEAT"
-  GATE_TOKEN="$(cat /etc/avari-server-gate/token)"
-  curl -fsS -H "Authorization: Bearer $GATE_TOKEN" http://127.0.0.1:9081/v1/vless/clients >"$G/vless-clients-after-repeat.json"
-  unset GATE_TOKEN
+  printf "Authorization: Bearer %s\n" "$(cat /etc/avari-server-gate/token)" >"$G/gate.header"
+  curl -fsS -H "@$G/gate.header" http://127.0.0.1:9081/v1/vless/clients >"$G/vless-clients-after-repeat.json"
   curl -fsS --cacert "$G/master-test.crt" -H "@$G/admin.header" \
     https://master.task099.test:18443/api/v1/admin/users >"$G/master-users-after-repeat.json"
   python3 - "$G/vless-clients-after-repeat.json" "$HY_USERS_PATH" "$G/master-users-after-repeat.json" "$G/protocol-users-before-repeat.json" <<'PY'
@@ -695,41 +740,57 @@ if before!=after:
     raise SystemExit('FAIL protocol users or Master accounts changed after repeated combined node-add')
 print('PASS PROTOCOL_USERS_UNCHANGED_AFTER_REPEAT vless_clients=%d hysteria_users=%d master_accounts=%d' % (len(after['vless_clients']),len(after['hysteria_users']),len(after['master_accounts'])))
 PY
-  start_vless_client || { echo "FAIL VLESS client did not restart after combined node-add repeat"; report_xray_diagnostics; exit 1; }
-  probe_socks_http || { echo "FAIL VLESS target GET after combined node-add repeat"; report_xray_diagnostics; exit 1; }
-  echo "PASS VLESS_SOCKS_GET_AFTER_REPEAT status=200"
-  kill "$VLESS_CLIENT_PID" 2>/dev/null || true
-  wait "$VLESS_CLIENT_PID" 2>/dev/null || true
-  VLESS_CLIENT_PID=""
-  /usr/local/bin/hysteria client -c "$G/hysteria-client.yaml" >"$G/hysteria-client.log" 2>&1 &
-  HY_CLIENT_PID=$!
-  hy_listener=0
-  for _ in $(seq 1 20); do
-    if ss -ltn '( sport = :21080 )' | grep -q ':21080'; then hy_listener=1; break; fi
-    kill -0 "$HY_CLIENT_PID" 2>/dev/null || break
-    sleep 1
+  probe_vless_profile "$G/vless-client.json"
+  probe_vless_profile "$G/vless-second-client.json"
+  echo "PASS VLESS_TWO_SOCKS_GETS_AFTER_REPEAT status=200"
+  probe_hysteria "$G/hysteria-client.yaml"
+  probe_hysteria "$G/hysteria-second-client.yaml"
+  echo "PASS HYSTERIA_TWO_QUIC_GETS_AFTER_REPEAT status=200"
+  revoke_master_key "$G/hysteria-key-response.json"
+  if probe_hysteria "$G/hysteria-client.yaml"; then
+    echo "FAIL revoked Hysteria profile still fetched the loopback target"
+    exit 1
+  fi
+  grep -qi 'authentication error' "$G/hysteria-client.log" || { echo "FAIL Hysteria client did not report auth rejection"; exit 1; }
+  probe_hysteria "$G/hysteria-second-client.yaml"
+  echo "PASS HYSTERIA_REVOKED_AUTH_DENIED survivor_status=200"
+  revoke_master_key "$G/hysteria-second-response.json"
+
+  systemctl stop hysteria-server.service
+  for expected_load_state in loaded not-found; do
+    [[ "$(systemctl show hysteria-server.service -p LoadState --value)" == "$expected_load_state" ]]
+    [[ -s /etc/hysteria/config.yaml ]]
+    [[ -z "$(ss -H -lun '( sport = :8443 )')" ]]
+    curl -fsS http://127.0.0.1:8081/health | python3 -c \
+      'import json,sys; assert json.load(sys.stdin).get("hysteria_available", False) is False'
+    echo "PASS HYSTERIA_RELEASE_HEALTH load_state=$expected_load_state listener=false hysteria_available=false"
+    if [[ "$expected_load_state" == loaded ]]; then
+      # This unit belongs to the disposable VM. Preserve it for diagnostics.
+      mv /etc/systemd/system/hysteria-server.service "$G/hysteria-server.service"
+      systemctl daemon-reload
+    fi
   done
-  [[ "$hy_listener" == 1 ]] || { echo "FAIL Hysteria client did not restart after combined node-add repeat"; exit 1; }
-  /usr/local/bin/vless-node-add-probe probe --socks 127.0.0.1:21080 --target 127.0.0.1:18081 \
-    --body local-hysteria-target --timeout 10s || { echo "FAIL Hysteria target GET after combined node-add repeat"; tail -n 20 "$G/hysteria-client.log"; exit 1; }
-  echo "PASS HYSTERIA_QUIC_SOCKS_GET_AFTER_REPEAT status=200"
-  kill "$HY_CLIENT_PID" 2>/dev/null || true
-  wait "$HY_CLIENT_PID" 2>/dev/null || true
-  HY_CLIENT_PID=""
 fi
 
 KEY_ID="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("id",""))' "$G/key-response.json")"
 [[ -n "$KEY_ID" ]] || { echo "FAIL Master returned no VLESS key ID"; exit 1; }
 revoke_code="$(curl -sS --cacert "$G/master-test.crt" -o "$G/key-revoke.json" -w '%{http_code}' \
   -H "@$G/user.header" -X DELETE "https://master.task099.test:18443/api/v1/keys/$KEY_ID")"
-[[ "$revoke_code" == 200 ]] || { echo "FAIL VLESS key revoke HTTP=$revoke_code"; exit 1; }
+if [[ "$revoke_code" != 200 ]]; then
+  echo "FAIL VLESS key revoke HTTP=$revoke_code"
+  curl -fsS --max-time 5 http://127.0.0.1:8081/health |
+    python3 -c 'import json,sys; print("VLESS_REVOKE_DIAGNOSTIC slave_available="+str(json.load(sys.stdin).get("vless_available", False)).lower())' || true
+  curl -fsS --max-time 5 -H "@$G/gate.header" http://127.0.0.1:9081/v1/vless/clients |
+    python3 -c 'import json,sys; print("VLESS_REVOKE_DIAGNOSTIC gate_still_has_client="+str(sys.argv[1] in json.load(sys.stdin)["clients"]).lower())' "$CLIENT_NAME" || true
+  report_xray_diagnostics
+  exit 1
+fi
 get_code="$(curl -sS --cacert "$G/master-test.crt" -o "$G/key-after-revoke.json" -w '%{http_code}' \
   -H "@$G/user.header" "https://master.task099.test:18443/api/v1/keys/$KEY_ID")"
 [[ "$get_code" == 404 ]] || { echo "FAIL revoked VLESS key still present HTTP=$get_code"; exit 1; }
 echo "PASS synthetic VLESS key revoked through Master API"
-GATE_TOKEN="$(cat /etc/avari-server-gate/token)"
-curl -fsS -H "Authorization: Bearer $GATE_TOKEN" http://127.0.0.1:9081/v1/vless/clients >"$G/vless-clients-after-revoke.json"
-unset GATE_TOKEN
+printf "Authorization: Bearer %s\n" "$(cat /etc/avari-server-gate/token)" >"$G/gate.header"
+curl -fsS -H "@$G/gate.header" http://127.0.0.1:9081/v1/vless/clients >"$G/vless-clients-after-revoke.json"
 python3 - "$G/vless-clients-after-revoke.json" "$CLIENT_NAME" <<'PY'
 import json,sys
 d=json.load(open(sys.argv[1])); names=d.get('clients',[])
@@ -755,4 +816,7 @@ echo "PASS VLESS_REVOKE_NEW_CONNECTION_DENIED Master key is 404, Gate client abs
 kill "$VLESS_CLIENT_PID" 2>/dev/null || true
 wait "$VLESS_CLIENT_PID" 2>/dev/null || true
 VLESS_CLIENT_PID=""
+probe_vless_profile "$G/vless-second-client.json"
+echo "PASS VLESS_SURVIVOR_AFTER_REVOKE status=200"
+revoke_master_key "$G/vless-second-response.json"
 echo "VLESS_STAGING_RESULT=PASS"

@@ -1,0 +1,6 @@
+[sshd]
+enabled = true
+backend = systemd
+port = 22
+protocol = tcp
+banaction = nftables[type=multiport]

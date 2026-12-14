@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Disposable full node-add staging harness. Runs an official Ubuntu 24.04 amd64
 # cloud image under QEMU TCG with restricted user networking and no forwarding.
-# Local Master/Slave/cluster-ctl builds are test artifacts, never release claims.
+# Master and cluster-ctl are built locally. The Slave uses the pinned release.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 QEMU="${QEMU_X86_64:-/opt/homebrew/bin/qemu-system-x86_64}"
@@ -18,6 +18,8 @@ XRAY_ARCHIVE="${AVARI_XRAY_AMD64_ARCHIVE:-/tmp/avari-xray-linux-amd64-v26.11.9.z
 XRAY_RELEASE_URL="https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip"
 PINNED_GATE_SHA256="5fac69e2e393eef9357b43be98634fda75d4936d2913ae6096c866d7a7c8e660"
 PINNED_GATE_ARCHIVE="${AVARI_GATE_ARCHIVE:-/tmp/avari-server-gate-v1.1.0.tar.gz}"
+PINNED_SLAVE="${AVARI_SLAVE_RELEASE:-/tmp/avari-slave-amd64}"
+PINNED_SLAVE_SHA256="ffe52c9ef66d02103679d6747be1af4e8f19edc31ae19da789ad5b151709b04d"
 HY2_BINARY="${AVARI_HYSTERIA_AMD64:-/tmp/avari-task099-preflight.7MWbo1/hysteria-linux-amd64}"
 BASE_CACHE="${AVARI_UBUNTU_AMD64_BASE:-/tmp/avari-ubuntu-noble-amd64-20260911.img}"
 RUN_TIMEOUT="${AVARI_NODE_ADD_TIMEOUT_SECONDS:-1800}"
@@ -32,8 +34,9 @@ Usage: scripts/test_cluster_node_add_ubuntu_amd64_vm.sh [--help|--preflight|--ru
 
 --preflight  Check tools and already-present pinned artifacts; do not download,
              build, or start a VM.
---run        Verify/download the official base and artifacts, build local Linux
-             amd64 Master/Slave/cluster-ctl, and run one isolated node-add VM.
+--run        Verify Ubuntu and release artifacts, build local Linux amd64
+             Master/cluster-ctl, and run one isolated node-add VM.
+             AVARI_SLAVE_RELEASE points to the pinned Slave v1.18.3 binary.
 --staged-gate-archive FILE --staged-gate-sha256 HEX
              Explicitly opt into a local staged Gate archive. Both flags are
              required together and the digest is checked locally and again by
@@ -119,6 +122,7 @@ printf 'PROTOCOL_CASE=%s\n' "$PROTOCOL"
 if [[ "$mode" == --preflight ]]; then
   [[ -f "$BASE_CACHE" ]] && sha_ok "$UBUNTU_SHA256" "$BASE_CACHE" || printf 'MISSING official Ubuntu base cache: %s\n' "$BASE_CACHE"
   [[ -f "$GATE_ARCHIVE" ]] && sha_ok "$GATE_SHA256" "$GATE_ARCHIVE" || printf 'MISSING Gate archive: %s\n' "$GATE_ARCHIVE"
+  [[ -f "$PINNED_SLAVE" ]] && sha_ok "$PINNED_SLAVE_SHA256" "$PINNED_SLAVE" || printf 'MISSING Slave release: %s\n' "$PINNED_SLAVE"
   [[ -f "$HY2_BINARY" ]] && sha_ok "$HY2_SHA256" "$HY2_BINARY" || printf 'MISSING official Hysteria v2.14.0 amd64 asset: %s\n' "$HY2_BINARY"
   if [[ "$PROTOCOL" == vless || "$PROTOCOL" == hysteria2+vless ]]; then
     [[ -f "$XRAY_ARCHIVE" ]] && sha_ok "$XRAY_ARCHIVE_SHA256" "$XRAY_ARCHIVE" || printf 'MISSING official Xray %s Linux amd64 zip: %s\n' "$XRAY_VERSION" "$XRAY_ARCHIVE"
@@ -136,6 +140,7 @@ have python3
 have unzip
 have file
 sha_ok "$GATE_SHA256" "$GATE_ARCHIVE"
+sha_ok "$PINNED_SLAVE_SHA256" "$PINNED_SLAVE"
 sha_ok "$HY2_SHA256" "$HY2_BINARY"
 if [[ "$PROTOCOL" == vless || "$PROTOCOL" == hysteria2+vless ]]; then
   if [[ ! -f "$XRAY_ARCHIVE" ]]; then
@@ -166,13 +171,11 @@ if [[ ! -f "$BASE_CACHE" ]]; then
 fi
 sha_ok "$UBUNTU_SHA256" "$BASE_CACHE"
 
-printf 'BUILD local Linux amd64 Master/Slave/cluster-ctl (not published releases)\n'
+printf 'BUILD local Linux amd64 Master and cluster-ctl\n'
 (cd "$ROOT/apps/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$work/avari-master" ./cmd/master)
-(cd "$ROOT/apps/backend" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$work/avari-slave" ./cmd/slave)
 (cd "$ROOT/deploy/cluster-ctl" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o "$work/avari-cluster-ctl" ./cmd)
-LOCAL_SLAVE_SHA="$(shasum -a 256 "$work/avari-slave" | awk '{print $1}')"
-printf 'LOCAL_BUILD master=%s slave=%s cluster_ctl=%s\n' \
-  "$(shasum -a 256 "$work/avari-master" | awk '{print $1}')" "$LOCAL_SLAVE_SHA" \
+printf 'LOCAL_BUILD master=%s cluster_ctl=%s\n' \
+  "$(shasum -a 256 "$work/avari-master" | awk '{print $1}')" \
   "$(shasum -a 256 "$work/avari-cluster-ctl" | awk '{print $1}')"
 
 if [[ "$PROTOCOL" == vless || "$PROTOCOL" == hysteria2+vless ]]; then
@@ -185,7 +188,8 @@ if [[ "$PROTOCOL" == vless || "$PROTOCOL" == hysteria2+vless ]]; then
 fi
 
 mkdir -p "$work/seed" "$work/artifacts"
-cp "$work/avari-master" "$work/avari-slave" "$work/avari-cluster-ctl" "$work/artifacts/"
+cp "$work/avari-master" "$work/avari-cluster-ctl" "$work/artifacts/"
+cp "$PINNED_SLAVE" "$work/artifacts/avari-slave"
 cp "$GATE_ARCHIVE" "$work/artifacts/gate-archive"
 printf '%s\n' "$GATE_SHA256" >"$work/artifacts/gate.sha256"
 printf '%s\n' "$GATE_LABEL" >"$work/artifacts/gate.class"
@@ -239,7 +243,6 @@ ssh-keygen -q -t ed25519 -N '' -f "$work/seed/test_ssh_key"
 pubkey="$(cat "$work/seed/test_ssh_key.pub")"
 sed -i '' "s|TEST_KEY_PLACEHOLDER|$pubkey|" "$work/seed/user-data"
 cp "$work/seed/test_ssh_key" "$work/artifacts/test_ssh_key"
-printf '%s\n' "$LOCAL_SLAVE_SHA" >"$work/artifacts/local-slave.sha256"
 hdiutil makehybrid -iso -joliet -default-volume-name cidata -o "$work/seed.iso" "$work/seed" >/dev/null
 hdiutil makehybrid -iso -joliet -default-volume-name ARTIFACTS -o "$work/artifacts.iso" "$work/artifacts" >/dev/null
 "$QEMU_IMG" create -f qcow2 -F qcow2 -b "$BASE_CACHE" "$work/overlay.qcow2" >/dev/null

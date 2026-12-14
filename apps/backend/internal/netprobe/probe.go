@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 	"log"
 	"net"
 	"os"
@@ -15,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 )
 
 type Target struct {
@@ -99,27 +100,24 @@ func check(ctx context.Context, source string, t Target, lookup func(context.Con
 		}
 	}
 	p.Checks = append(p.Checks, dns)
-	hosts := []string{targetIP, t.Domain}
-	for _, host := range hosts {
-		kind := "ip"
-		if host == t.Domain {
-			kind = "domain"
-		}
-		// DNS-tracked checks use the same validated address for the entire sample.
-		probeHost := host
-		if t.IP == "" {
-			probeHost = targetIP
-		}
-		if probeHost == "" {
+	for _, target := range []struct {
+		kind, label string
+	}{
+		{"ip", targetIP},
+		{"domain", t.Domain},
+	} {
+		kind, host := target.kind, target.label
+		// Reuse the sample's validated address and DNS result for domain checks.
+		if targetIP == "" || (kind == "domain" && !dns.OK) {
 			for _, suffix := range []string{"_icmp", "_tcp"} {
-				p.Checks = append(p.Checks, models.ProbeCheck{Kind: kind + suffix, Target: host, Error: "DNS не предоставил публичный адрес"})
+				p.Checks = append(p.Checks, models.ProbeCheck{Kind: kind + suffix, Target: host, Error: dns.Error})
 			}
 			continue
 		}
 		c := models.ProbeCheck{Kind: kind + "_icmp", Target: host}
 		cctx, stop := context.WithTimeout(ctx, 3*time.Second)
 		start = time.Now()
-		output, pingErr := exec.CommandContext(cctx, "ping", pingArguments(iface, probeHost)...).Output()
+		output, pingErr := exec.CommandContext(cctx, "ping", pingArguments(iface, targetIP)...).Output()
 		err = pingErr
 		stop()
 		c.OK = err == nil
@@ -136,7 +134,7 @@ func check(ctx context.Context, source string, t Target, lookup func(context.Con
 		c = models.ProbeCheck{Kind: kind + "_tcp", Target: net.JoinHostPort(host, strconv.Itoa(t.Port))}
 		cctx, stop = context.WithTimeout(ctx, 3*time.Second)
 		start = time.Now()
-		conn, e := dialer.DialContext(cctx, "tcp", net.JoinHostPort(probeHost, strconv.Itoa(t.Port)))
+		conn, e := dialer.DialContext(cctx, "tcp", net.JoinHostPort(targetIP, strconv.Itoa(t.Port)))
 		stop()
 		c.OK = e == nil
 		c.LatencyMs = time.Since(start).Milliseconds()

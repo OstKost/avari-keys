@@ -200,6 +200,11 @@ func (c *SlaveClient) checkHealth(ctx context.Context) (*models.HealthResponse, 
 		return nil, err
 	}
 	res.ViaBackup = false
+	if res.VlessAvailable {
+		res.VlessReason = ""
+	} else if res.VlessReason != "" {
+		res.VlessReason = res.VlessReason.Safe()
+	}
 	return &res, nil
 }
 

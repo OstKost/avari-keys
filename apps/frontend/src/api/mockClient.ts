@@ -1,3 +1,4 @@
+import { VlessUnavailableError } from '../utils/vlessDiagnostics';
 import { KeyNameConflictError, MAX_KEY_NAME_LENGTH, normalizeKeyName } from '../utils/keyNames';
 import {
   User,
@@ -292,6 +293,7 @@ let mockNodes: AdminNode[] = [
     is_active: true,
     online: true,
     latency_ms: 31,
+    api_status: { state: 'backup', checked_at: new Date().toISOString() },
     created_at: new Date(Date.now() - 86400000 * 8).toISOString(),
   },
   {
@@ -340,6 +342,7 @@ let mockNodes: AdminNode[] = [
     is_active: true,
     online: true,
     latency_ms: 28,
+    api_status: { state: 'unavailable', category: 'tls', checked_at: new Date().toISOString() },
     created_at: new Date(Date.now() - 86400000 * 2).toISOString(),
   },
   {
@@ -360,9 +363,17 @@ let mockNodes: AdminNode[] = [
     is_active: true,
     online: true,
     latency_ms: 22,
+    api_status: { state: 'unknown', checked_at: new Date(Date.now() - 15 * 60_000).toISOString() },
     created_at: new Date(Date.now() - 86400000 * 1).toISOString(),
   },
 ];
+
+function mockNodeAPIStatus(node: AdminNode): NonNullable<AdminNode['api_status']> {
+  if (node.is_blocked) {
+    return { state: 'blocked', checked_at: node.blocked_at };
+  }
+  return node.api_status ?? { state: node.online ? 'available' : 'unavailable', checked_at: new Date().toISOString() };
+}
 
 let mockKeys: (ClientConfigDetail & {
   user_id: number;
@@ -839,6 +850,13 @@ export const mockApi = {
       is_active: n.is_active,
       is_blocked: n.is_blocked,
       blocked_reason: n.blocked_reason,
+      online: Boolean(n.online && !n.is_blocked),
+      latency_ms: n.latency_ms,
+      server_status: {
+        state: n.is_blocked ? 'blocked' : n.online ? 'online' : 'offline',
+        reason: n.is_blocked ? n.blocked_reason : n.online ? undefined : 'Сервер не отвечает',
+        checked_at: n.server_status?.checked_at || new Date().toISOString(),
+      },
       created_at: n.created_at,
     }));
   },
@@ -893,6 +911,9 @@ export const mockApi = {
       throw new KeyNameConflictError();
     }
     const node = mockNodes.find((n) => n.id === nodeId);
+    if (protocol === 'vless' && node?.has_vless && !node.online) {
+      throw new VlessUnavailableError('slave_health');
+    }
     const nodeName = node ? node.name : 'Unknown Node';
     const nodeType = node ? node.type : 'direct';
     const id = Math.max(0, ...mockKeys.map(key => key.id)) + 1;
@@ -1052,7 +1073,7 @@ bandwidth:
     return mockNodes.map((n) => ({
       ...n,
       latency_ms: n.online ? Math.floor(20 + Math.random() * 25) : undefined,
-      api_status: n.api_status || { state: n.is_blocked ? 'blocked' : n.online ? 'available' : 'unavailable', checked_at: new Date().toISOString() },
+      api_status: mockNodeAPIStatus(n),
       server_status: n.server_status || {
         state: n.is_blocked ? 'blocked' : n.online ? 'green' : 'red',
         checked_at: new Date().toISOString(),
@@ -1122,6 +1143,12 @@ bandwidth:
   },
 
   async getAdminNode(id: number): Promise<NodeDetailResponse> {
+    // Test-only failure hook for the admin session/polling regression.
+    if (typeof localStorage !== 'undefined' && localStorage.getItem('avari_mock_fail_node') === String(id)) {
+      const calls = Number(localStorage.getItem('avari_mock_node_calls') || '0') + 1;
+      localStorage.setItem('avari_mock_node_calls', String(calls));
+      throw new Error('Unauthorized');
+    }
     const node = mockNodes.find((n) => n.id === id);
     if (!node) {
       throw new Error(`Node #${id} not found`);
@@ -1151,7 +1178,7 @@ bandwidth:
     return {
       ...node,
       latency_ms: node.online ? Math.floor(22 + Math.random() * 15) : undefined,
-      api_status: node.api_status || { state: node.is_blocked ? 'blocked' : node.online ? 'available' : 'unavailable', checked_at: new Date().toISOString() },
+      api_status: mockNodeAPIStatus(node),
       server_status: node.server_status || {
         state: node.online ? 'green' : 'red',
         checked_at: new Date().toISOString(),
@@ -1224,6 +1251,7 @@ bandwidth:
         hysteria_available: Boolean(node.has_hysteria),
         mieru_available: Boolean(node.has_mieru),
         vless_available: Boolean(node.online && node.has_vless),
+        vless_reason: node.has_vless && !node.online ? 'slave_health' : undefined,
         version: '1.10.7',
       },
       stats: {
