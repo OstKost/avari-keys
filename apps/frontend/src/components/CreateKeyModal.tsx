@@ -32,7 +32,7 @@ interface Props {
   keys: ClientConfigSummary[];
   currentUser?: User | null;
   onClose: () => void;
-  onCreate: (nodeId: number, deviceName: string, psk: boolean, protocol?: ProtocolType) => Promise<void>;
+  onCreate: (nodeId: number, deviceName: string, psk: boolean, protocol?: ProtocolType, routeBlockedResources?: boolean) => Promise<void>;
 }
 
 export type WizardMode = 'casual' | 'expert';
@@ -248,6 +248,7 @@ export function CreateKeyModal({ nodes, keys, currentUser, onClose, onCreate }: 
   // Casual Mode State
   const [goal, setGoal] = useState<ScenarioGoal>('smart');
   const [splitTunneling, setSplitTunneling] = useState<boolean>(true);
+
   const [showAlternativeProtocols, setShowAlternativeProtocols] = useState(false);
 
   // Helper: Find best protocol for goal
@@ -465,7 +466,8 @@ export function CreateKeyModal({ nodes, keys, currentUser, onClose, onCreate }: 
         selectedNodeId,
         cleanName,
         protocol === 'awg' ? psk : false,
-        protocol
+        protocol,
+        protocol === 'awg' ? splitTunneling : false
       );
       onClose();
     } catch (err: any) {
@@ -494,7 +496,7 @@ export function CreateKeyModal({ nodes, keys, currentUser, onClose, onCreate }: 
 
         {/* Modal Window Card */}
         <div className="w-full bg-[#0A1D26] border border-[#1C3945] hover:border-[#D9B96E]/40 rounded-t-3xl sm:rounded-3xl shadow-2xl shadow-black/90 flex flex-col max-h-[92dvh] sm:max-h-[90vh] overflow-hidden transition-all duration-300">
-          
+
           {/* Sticky Header */}
           <div className="flex items-center justify-between p-4 sm:p-5 pb-3 border-b border-[#1C3945]/70 shrink-0 bg-[#0A1D26]/95">
             <div className="flex items-center space-x-3 min-w-0 pr-4">
@@ -750,7 +752,7 @@ export function CreateKeyModal({ nodes, keys, currentUser, onClose, onCreate }: 
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <span className="font-serif font-bold text-xs sm:text-sm text-[#F2F0E8]">
-                            Раздельное туннелирование (Split Tunneling)
+                            Выбранные ресурсы через VPN
                           </span>
                           <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.2 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-500/40">
                             Рекомендуется
@@ -759,7 +761,7 @@ export function CreateKeyModal({ nodes, keys, currentUser, onClose, onCreate }: 
                         <p className="text-xs text-[#A8B4B7] mt-1 leading-relaxed">
                           {splitTunneling ? (
                             <span>
-                              <strong className="text-emerald-400">Российские сайты</strong> (Госуслуги, Сбер, Тинькофф, Avito, Кинопоиск) работают <strong>напрямую на максимальной скорости</strong>. Зарубежные сайты, YouTube и нейросети — через защищенный VPN.
+                              Через VPN пойдут популярные заблокированные в России ресурсы: Instagram, Facebook, YouTube, Google, ChatGPT, Claude и другие. Остальные адреса пойдут напрямую.
                             </span>
                           ) : (
                             <span>

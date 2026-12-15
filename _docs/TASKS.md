@@ -2,6 +2,9 @@
 
 ## 📋 Kanban Board
 
+- Done — [TASK-127](./tasks/TASK-127-mobile-interface-audit.md)
+- Done — [TASK-126](./tasks/TASK-126-node-telegram-recipients.md)
+
 Порядок завершения и пошаговые инструкции:
 
 - **P0.** [TASK-108](./tasks/TASK-108-slave-loopback-bind.md#пошаговое-выполнение-и-приёмка), [TASK-107](./tasks/TASK-107-hysteria-caddy-certificate-renewal.md#пошаговое-выполнение-и-приёмка), [TASK-104](./tasks/TASK-104-server-gate-protocol-client-compatibility.md#пошаговое-выполнение-и-приёмка), [TASK-085](./tasks/TASK-085-auto-update-release-monitoring.md#пошаговое-выполнение-и-приёмка).
@@ -9,7 +12,7 @@
 
 Для общей стендовой приёмки начни с совместимых сборок Gate, Master и Slave и окружения TASK-099. Приоритет TASK-099 не меняется: его стенд нужен для проверки нескольких P0. Перед коммитом или релизом выполни [проверки проекта](./agent-guides/verification.md), а после push подтверди успех CI для проверяемой ревизии.
 
-Контейнерный прогон `scripts/test_cluster_containers.sh` подтвердил bind Slave на loopback, HTTP через тестовый Caddy и сохранение ID при повторной регистрации. Для TASK-099 на чистой Ubuntu amd64 с локальным совместимым Gate общий `--node-add` Hysteria + VLESS прошёл с первого вызова. Повтор сохранил Master ID и работающие профили, отзыв VLESS заблокировал новое соединение. Mieru запустился с тестовым пользователем, заранее созданным через Slave API. Пустая конфигурация приводила к отказу без создания ключей. Сквозной Mieru с Master, AWG и приёмка опубликованных компонентов остаются открытыми. Опубликованный Gate v1.0.0 не поддерживает необходимые capabilities.
+Контейнерный прогон `scripts/test_cluster_containers.sh` подтвердил bind Slave на loopback, HTTP через тестовый Caddy и сохранение ID при повторной регистрации. Для TASK-099 на чистой Ubuntu amd64 с локальным совместимым Gate общий `--node-add` Hysteria + VLESS прошёл с первого вызова. Повтор сохранил Master ID и работающие профили, отзыв VLESS заблокировал новое соединение. Mieru запустился с тестовым пользователем, заранее созданным через Slave API. Пустая конфигурация приводила к отказу без создания ключей. Сквозной Mieru с Master подтверждён на опубликованных Master/Slave `v1.20.0`; приёмка AWG опубликованными артефактами и полный bootstrap всех протоколов на чистой ноде остаются открытыми. Опубликованный Gate v1.0.0 не поддерживает необходимые capabilities.
 
 Для TASK-100 подлинные Mita и Hysteria дали ожидаемые флаги в локальных Linux-прогонах. Hysteria проверена в Ubuntu с настоящим systemd и зарегистрированным Master. Для TASK-105 loopback SSH-тест подтвердил отказ при неизвестном и изменённом host key до выполнения команд. В обоих случаях приёмка опубликованных артефактов остаётся открытой.
 
@@ -30,7 +33,7 @@
 | | | | | [TASK-103](./tasks/TASK-103-reconcile-s2-keys-after-rebuild.md) |
 | | | [TASK-104](./tasks/TASK-104-server-gate-protocol-client-compatibility.md) | | |
 | | | | | [TASK-105](./tasks/TASK-105-secure-idempotent-cluster-bootstrap.md), [TASK-100](./tasks/TASK-100-slave-protocol-health-false-positive.md) |
-| | | [TASK-124](./tasks/TASK-124-integration-release.md) | | |
+| | | [TASK-125](./tasks/TASK-125-awg-client-route-presets.md) | | [TASK-124](./tasks/TASK-124-integration-release.md) |
 | | | [TASK-106](./tasks/TASK-106-server-gate-openapi-drift.md) | | |
 | | | [TASK-107](./tasks/TASK-107-hysteria-caddy-certificate-renewal.md) | | |
 | | | [TASK-108](./tasks/TASK-108-slave-loopback-bind.md) | | |
@@ -82,7 +85,7 @@
 ## 📌 Список задач с кратким статусом
 
 - **[TASK-098](./tasks/TASK-098-cluster-tui-orchestrator.md)**: ✅ Автономный Go TUI/CLI оркестратор кластера Avari Keys (`avari-cluster-ctl`) в стилистике Gemini CLI и Claude Code: блочный псевдо-3D заголовок с TrueColor Avari-градиентом, Zero-to-hero bootstrap (Master, Slave, авто-регистрация в Master API), pre-flight conflict engine (сканирование коллизий портов 443 UDP/TCP, подсетей и процессов), двухпанельный аудит-дашборд и машиночитаемый JSON-отчет (`--check --json`) для ИИ-агентов. Пройдено изолированное тестирование между Docker-контейнерами (`scripts/test_cluster_containers.sh`).
-- **[TASK-099](./tasks/TASK-099-cluster-ctl-clean-node-bootstrap.md)**: ⚙️ Двухэтапная выдача первого Mieru-ключа через Master, отзыв и повторный bootstrap подтверждены в disposable Ubuntu VM; остаются публикация Slave с `MIERU_MANAGED_START` и полный bootstrap всех протоколов опубликованными артефактами.
+- **[TASK-099](./tasks/TASK-099-cluster-ctl-clean-node-bootstrap.md)**: ⚙️ Реализованы bootstrap AWG и Mieru, provisioning Hysteria/VLESS через совместимый Gate, проверка SHA и атомарная регистрация. Двухэтапная выдача первого Mieru-ключа, отзыв и повторный bootstrap подтверждены на опубликованных Master/Slave `v1.20.0` в disposable Ubuntu VM; остаётся полный bootstrap всех протоколов опубликованными артефактами на чистой ноде.
 - **[TASK-100](./tasks/TASK-100-slave-protocol-health-false-positive.md)**: ✅ Реальный Mieru health подтверждён на опубликованном Slave v1.18.3 при остановленном и работающем Mita.
 - **[TASK-101](./tasks/TASK-101-mieru-user-sync.md)**: ✅ Mieru создание/отзыв подтверждаются Avari Server Gate API; на чистой S2 служба установлена через Gate и проверен Slave API create/revoke (`201/200`) без оставшегося тестового пользователя.
 - **[TASK-102](./tasks/TASK-102-network-probe-target-drift.md)**: ⚙️ Добавлен режим DNS-tracked targets без статического IP; приватные runtime inventories M0/S0 нужно обновить и проверить после переустановки.

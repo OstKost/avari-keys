@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { animatedPortal } from './animatedPortal';
 import {
   Megaphone,
   Wrench,
@@ -249,7 +250,7 @@ export const NewsPage: React.FC<NewsPageProps> = ({ currentUser, onNewsRead }) =
           </p>
         </div>
 
-        <div className="flex items-center space-x-2.5 w-full sm:w-auto">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 w-full sm:w-auto">
           {unreadCount > 0 && (
             <button
               type="button"
@@ -456,7 +457,7 @@ export const NewsPage: React.FC<NewsPageProps> = ({ currentUser, onNewsRead }) =
       )}
 
       {/* Create / Edit Modal */}
-      {showEditorModal && (
+      {showEditorModal && animatedPortal(
         <div className="fixed inset-0 z-[999] flex items-center justify-center p-4 bg-[#06141B]/85 backdrop-blur-md animate-fade-in overflow-y-auto">
           <div className="bg-[#0A1D26] border border-[#D9B96E]/40 rounded-3xl max-w-xl w-full p-6 sm:p-7 shadow-2xl shadow-black/90 relative transform transition-all my-auto">
             <button
@@ -598,7 +599,7 @@ export const NewsPage: React.FC<NewsPageProps> = ({ currentUser, onNewsRead }) =
               </div>
             </form>
           </div>
-        </div>
+        </div>, document.body
       )}
 
       {/* Delete Confirmation Modal */}

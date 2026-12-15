@@ -95,7 +95,7 @@ export function OnboardingTour({
 
       {/* Speech Dialog Card with Rotating Golden Border Sheen */}
       <div className="flex-1 min-w-0 gold-rotating-border">
-        <div className="gold-rotating-border-content p-4 sm:p-6 relative overflow-hidden">
+        <div className="gold-rotating-border-content p-4 sm:p-6 relative max-h-[calc(100dvh-6rem)] sm:max-h-[calc(100dvh-4rem)] overflow-y-auto overscroll-contain">
           {/* Glow decoration */}
           <div className="absolute top-0 right-0 w-36 h-36 bg-[radial-gradient(circle_at_100%_0%,rgba(217,185,110,0.15)_0%,transparent_70%)] pointer-events-none" />
 

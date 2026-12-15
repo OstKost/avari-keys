@@ -2,6 +2,7 @@ package master
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -37,6 +38,15 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 
 	var req models.CreateKeyRequest
 	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	if req.Protocol != "" && req.Protocol != "awg" && (len(req.RoutePresets) > 0 || req.RouteBlockedResources) {
+		s.writeJSON(w, 400, map[string]string{"error": "Client routes are supported only for AWG"})
+		return
+	}
+	routes, routeErr := normalizeCIDRs(req.RoutePresets)
+	if routeErr != nil {
+		s.writeJSON(w, 400, map[string]string{"error": routeErr.Error()})
 		return
 	}
 
@@ -219,6 +229,30 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Не удалось сохранить ключ"})
 		return
 	}
+	if req.RouteBlockedResources {
+		if proto != "awg" {
+			revokeNewClient()
+			_ = s.storage.DeleteClientConfig(resultContext, keyRecord.ID)
+			s.writeJSON(w, 400, map[string]string{"error": "Client routes are supported only for AWG"})
+			return
+		}
+		if err := s.storage.UpdateClientRouteBlockedResources(resultContext, keyRecord.ID, true); err != nil {
+			revokeNewClient()
+			_ = s.storage.DeleteClientConfig(resultContext, keyRecord.ID)
+			s.writeJSON(w, 500, map[string]string{"error": "Не удалось сохранить настройку маршрутов"})
+			return
+		}
+		keyRecord.RouteBlockedResources = true
+	} else if len(routes) > 0 {
+		encoded, _ := json.Marshal(routes)
+		if err := s.storage.UpdateClientConfigRoutePresets(resultContext, keyRecord.ID, string(encoded)); err != nil {
+			revokeNewClient()
+			_ = s.storage.DeleteClientConfig(resultContext, keyRecord.ID)
+			s.writeJSON(w, 500, map[string]string{"error": "Не удалось сохранить маршруты профиля"})
+			return
+		}
+		keyRecord.RoutePresets = string(encoded)
+	}
 
 	pskDetails := ""
 	if proto == "vless" {
@@ -239,24 +273,42 @@ func (s *Server) handleCreateKey(w http.ResponseWriter, r *http.Request) {
 		if cleanConfig != "" {
 			slaveResp.Config = cleanConfig
 		}
+		if req.RouteBlockedResources {
+			feed, _, _, e := s.storage.GetBlockedResourceRoutes(resultContext)
+			if e != nil {
+				s.writeJSON(w, 503, map[string]string{"error": "Список маршрутов пока недоступен. Повторите позже."})
+				return
+			}
+			cidrs, _ := normalizeCIDRs(strings.Split(feed, "\n"))
+			slaveResp.Config = applyBlockedResourceRoutes(slaveResp.Config, cidrs)
+		} else if len(routes) > 0 {
+			slaveResp.Config = applyClientAllowedIPs(slaveResp.Config, routes)
+		}
+		if len(routes) > 0 {
+			slaveResp.QRCode = ""
+			slaveResp.VPNQRCode = ""
+			slaveResp.VPNURI = ""
+		}
 	}
 
 	s.invalidateDashboardCache()
 
 	s.writeJSON(w, http.StatusCreated, map[string]any{
-		"id":                keyRecord.ID,
-		"client_name":       clientName,
-		"device_name":       keyRecord.DeviceName,
-		"node_id":           node.ID,
-		"node_name":         node.Name,
-		"node_type":         node.Type,
-		"node_country_code": node.CountryCode,
-		"protocol":          keyRecord.Protocol,
-		"config":            slaveResp.Config,
-		"qr_code":           slaveResp.QRCode,
-		"vpn_uri":           slaveResp.VPNURI,
-		"vpn_qr_code":       slaveResp.VPNQRCode,
-		"created_at":        keyRecord.CreatedAt,
+		"id":                      keyRecord.ID,
+		"client_name":             clientName,
+		"device_name":             keyRecord.DeviceName,
+		"node_id":                 node.ID,
+		"node_name":               node.Name,
+		"node_type":               node.Type,
+		"node_country_code":       node.CountryCode,
+		"protocol":                keyRecord.Protocol,
+		"route_presets":           keyRecord.RoutePresets,
+		"route_blocked_resources": req.RouteBlockedResources,
+		"config":                  slaveResp.Config,
+		"qr_code":                 slaveResp.QRCode,
+		"vpn_uri":                 slaveResp.VPNURI,
+		"vpn_qr_code":             slaveResp.VPNQRCode,
+		"created_at":              keyRecord.CreatedAt,
 	})
 }
 
@@ -306,25 +358,83 @@ func (s *Server) handleGetKey(w http.ResponseWriter, r *http.Request) {
 		if cleanKeyConfig != "" {
 			slaveResp.Config = cleanKeyConfig
 		}
+		var routes []string
+		_ = json.Unmarshal([]byte(keyRecord.RoutePresets), &routes)
+		routes, _ = normalizeCIDRs(routes)
+		if keyRecord.RouteBlockedResources {
+			feed, _, _, e := s.storage.GetBlockedResourceRoutes(r.Context())
+			if e != nil {
+				s.writeJSON(w, 503, map[string]string{"error": "Список маршрутов пока недоступен"})
+				return
+			}
+			cidrs, _ := normalizeCIDRs(strings.Split(feed, "\n"))
+			slaveResp.Config = applyBlockedResourceRoutes(slaveResp.Config, cidrs)
+		} else if keyRecord.RoutePresets != "" && keyRecord.RoutePresets != "[]" {
+			slaveResp.Config = applyClientAllowedIPs(slaveResp.Config, routes)
+		}
+		if len(routes) > 0 {
+			slaveResp.QRCode = ""
+			slaveResp.VPNQRCode = ""
+			slaveResp.VPNURI = ""
+		}
 	}
 
 	s.logActivity(r, &claims.UserID, claims.Username, models.CategoryKeys, "key_view", fmt.Sprintf("Просмотр конфигурации / QR-кода ключа «%s» (%s)", keyRecord.DeviceName, keyRecord.ClientName))
 
 	s.writeJSON(w, http.StatusOK, map[string]any{
-		"id":                keyRecord.ID,
-		"client_name":       keyRecord.ClientName,
-		"device_name":       keyRecord.DeviceName,
-		"node_id":           node.ID,
-		"node_name":         node.Name,
-		"node_type":         node.Type,
-		"node_country_code": node.CountryCode,
-		"protocol":          keyRecord.Protocol,
-		"config":            slaveResp.Config,
-		"qr_code":           slaveResp.QRCode,
-		"vpn_uri":           slaveResp.VPNURI,
-		"vpn_qr_code":       slaveResp.VPNQRCode,
-		"created_at":        keyRecord.CreatedAt,
+		"id":                      keyRecord.ID,
+		"client_name":             keyRecord.ClientName,
+		"device_name":             keyRecord.DeviceName,
+		"node_id":                 node.ID,
+		"node_name":               node.Name,
+		"node_type":               node.Type,
+		"node_country_code":       node.CountryCode,
+		"protocol":                keyRecord.Protocol,
+		"route_presets":           keyRecord.RoutePresets,
+		"route_blocked_resources": keyRecord.RouteBlockedResources,
+		"config":                  slaveResp.Config,
+		"qr_code":                 slaveResp.QRCode,
+		"vpn_uri":                 slaveResp.VPNURI,
+		"vpn_qr_code":             slaveResp.VPNQRCode,
+		"created_at":              keyRecord.CreatedAt,
 	})
+}
+
+func (s *Server) handleUpdateKeyRoutes(w http.ResponseWriter, r *http.Request) {
+	claims, _ := auth.GetUserFromContext(r.Context())
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		s.writeJSON(w, 400, map[string]string{"error": "Invalid key ID"})
+		return
+	}
+	key, err := s.storage.GetClientConfigByID(r.Context(), id)
+	if err != nil {
+		s.writeJSON(w, 404, map[string]string{"error": "Key not found"})
+		return
+	}
+	if key.UserID != claims.UserID && claims.Role != models.RoleAdmin {
+		s.writeJSON(w, 403, map[string]string{"error": "Access denied"})
+		return
+	}
+	if key.Protocol != "" && key.Protocol != "awg" {
+		s.writeJSON(w, 400, map[string]string{"error": "Client routes are supported only for AWG"})
+		return
+	}
+	var req models.UpdateKeyRoutesRequest
+	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	if req.RouteBlockedResources {
+		if _, _, _, e := s.storage.GetBlockedResourceRoutes(r.Context()); e != nil {
+			s.writeJSON(w, 503, map[string]string{"error": "Список маршрутов пока недоступен"})
+			return
+		}
+	}
+	if err = s.storage.UpdateClientRouteBlockedResources(r.Context(), id, req.RouteBlockedResources); err != nil {
+		s.writeJSON(w, 500, map[string]string{"error": "Failed to save client routes"})
+		return
+	}
+	s.writeJSON(w, 200, map[string]any{"success": true, "route_blocked_resources": req.RouteBlockedResources})
 }
 
 func (s *Server) handleDeleteKey(w http.ResponseWriter, r *http.Request) {

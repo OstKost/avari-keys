@@ -19,6 +19,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import QRCode from 'qrcode';
+import { api } from '../api/client';
 import { ClientConfigDetail } from '../types';
 import { useToast } from '../context/ToastContext';
 import { formatNodeRouting } from '../utils/country';
@@ -144,6 +145,9 @@ export function KeyModal({ keyData, onClose }: Props) {
   const [showRawLogs, setShowRawLogs] = useState(false);
   const [showFaq, setShowFaq] = useState(false);
   const [showConfig, setShowConfig] = useState(false);
+  const [routeEnabled, setRouteEnabled] = useState(Boolean(keyData.route_blocked_resources));
+  const [routeSaving, setRouteSaving] = useState(false);
+  const isAWG = !keyData.protocol || keyData.protocol === 'awg';
 
   const routing = useMemo(
     () => formatNodeRouting(keyData.node_type || 'direct', (keyData as any).node_country_code),
@@ -151,6 +155,22 @@ export function KeyModal({ keyData, onClose }: Props) {
   );
 
   const cleanConfig = useMemo(() => sanitizeConfig(keyData.config || ''), [keyData.config]);
+  const [activeConfig, setActiveConfig] = useState(cleanConfig);
+  useEffect(() => setActiveConfig(cleanConfig), [cleanConfig]);
+  const saveRoutes = async () => {
+    setRouteSaving(true);
+    try {
+      await api.updateKeyRoutes(keyData.id, routeEnabled);
+      const refreshed = await api.getKey(keyData.id);
+      setRouteEnabled(Boolean(refreshed.route_blocked_resources));
+      setActiveConfig(sanitizeConfig(refreshed.config));
+      keyData.route_blocked_resources = Boolean(refreshed.route_blocked_resources);
+      keyData.config = refreshed.config;
+      keyData.qr_code = undefined;
+      toast.success('Маршруты сохранены. Скачайте обновлённый профиль и импортируйте его заново.');
+    } catch (error: any) { toast.error(error?.message || 'Не удалось сохранить маршруты'); }
+    finally { setRouteSaving(false); }
+  };
   const isValidAwgConfig = useMemo(() => {
     return Boolean(cleanConfig && cleanConfig.includes('[Interface]') && cleanConfig.includes('[Peer]'));
   }, [cleanConfig]);
@@ -217,7 +237,7 @@ export function KeyModal({ keyData, onClose }: Props) {
     if (keyData.qr_code && keyData.qr_code.startsWith('data:image/')) {
       setAwgQrUrl(keyData.qr_code);
     } else if (cleanConfig) {
-      QRCode.toDataURL(cleanConfig, {
+      QRCode.toDataURL(activeConfig, {
         width: 320,
         margin: 2,
         color: { dark: '#06141B', light: '#FFFFFF' },
@@ -225,7 +245,7 @@ export function KeyModal({ keyData, onClose }: Props) {
         .then(setAwgQrUrl)
         .catch(console.error);
     }
-  }, [keyData, cleanConfig, isValidAwgConfig]);
+  }, [keyData, activeConfig, cleanConfig, isValidAwgConfig]);
 
   // Generate VPN QR
   useEffect(() => {
@@ -334,7 +354,7 @@ export function KeyModal({ keyData, onClose }: Props) {
         toast.error('Конфигурация некорректна, копирование невозможно');
         return;
       }
-      navigator.clipboard.writeText(cleanConfig);
+      navigator.clipboard.writeText(activeConfig);
       setCopied(true);
       toast.success('Конфигурация AmneziaWG скопирована в буфер обмена');
       setTimeout(() => setCopied(false), 2000);
@@ -384,7 +404,7 @@ export function KeyModal({ keyData, onClose }: Props) {
         toast.error('Конфигурация некорректна, скачивание невозможно');
         return;
       }
-      const blob = new Blob([cleanConfig], { type: 'text/plain;charset=utf-8' });
+      const blob = new Blob([activeConfig], { type: 'text/plain;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -721,6 +741,14 @@ export function KeyModal({ keyData, onClose }: Props) {
                 {/* Config Code & Actions Column */}
                 <div className="order-1 md:order-2 md:col-span-7 flex flex-col justify-between">
                   <div>
+                    {isAWG && <section className="mb-4 rounded-2xl border border-[#1C3945] bg-[#06141B] p-4">
+                      <label className="flex items-start gap-3 text-xs font-mono font-semibold text-[#D9B96E]">
+                        <input type="checkbox" checked={routeEnabled} onChange={(e) => setRouteEnabled(e.target.checked)} className="mt-0.5 accent-[#D9B96E]" />
+                        <span>Выбранные ресурсы через VPN</span>
+                      </label>
+                      <p className="mt-2 text-[11px] text-[#A8B4B7]">Через VPN пойдут популярные заблокированные в России ресурсы: Instagram, Facebook, YouTube, Google, ChatGPT, Claude и другие. Остальные адреса пойдут напрямую. Список обновляется автоматически; некоторые IP могут использовать посторонние сайты.</p>
+                      <button type="button" disabled={routeSaving} onClick={saveRoutes} className="mt-3 rounded-lg bg-[#D9B96E] px-4 py-2 text-xs font-bold text-[#06141B] disabled:opacity-50">{routeSaving ? 'Сохранение…' : 'Сохранить настройку'}</button>
+                    </section>}
                     <div className="flex justify-between items-center mb-2">
                       <span className="text-xs sm:text-sm font-mono font-semibold text-[#D9B96E] uppercase tracking-wider flex items-center space-x-1.5">
                         <FileText className="w-4 h-4" />
@@ -735,7 +763,7 @@ export function KeyModal({ keyData, onClose }: Props) {
                         {showConfig ? 'Скрыть конфигурацию' : 'Показать конфигурацию'}
                       </button>
                     </div>
-                    {showConfig && <pre className="mt-2 bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-52 md:max-h-60 font-mono scrollbar-thin leading-relaxed">{cleanConfig}</pre>}
+                    {showConfig && <pre className="mt-2 bg-[#06141B] border border-[#1C3945] text-[#F2F0E8] text-xs p-4 rounded-2xl overflow-x-auto max-h-52 md:max-h-60 font-mono scrollbar-thin leading-relaxed">{activeConfig}</pre>}
                   </div>
 
                   {/* Actions inside column */}

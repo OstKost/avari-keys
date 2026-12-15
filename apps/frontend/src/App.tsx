@@ -334,9 +334,9 @@ export default function App() {
     }
   };
 
-  const handleCreateKey = async (nodeId: number, deviceName: string, psk: boolean, protocol?: ProtocolType) => {
+  const handleCreateKey = async (nodeId: number, deviceName: string, psk: boolean, protocol?: ProtocolType, routeBlockedResources = false) => {
     try {
-      const newKey = await api.createKey(nodeId, deviceName, psk, protocol);
+      const newKey = await api.createKey(nodeId, deviceName, psk, protocol, routeBlockedResources);
       setViewingKey(newKey);
       if (showOnboarding) {
         setOnboardingStep(4);
@@ -437,16 +437,16 @@ export default function App() {
                 <span className="font-serif text-lg sm:text-xl font-bold tracking-wider text-gold-gradient uppercase truncate">
                   Avari Keys
                 </span>
-                <span className="text-xs sm:text-sm font-mono font-semibold uppercase tracking-wider px-2 sm:px-2.5 py-0.5 rounded-full bg-[#102833] text-[#D9B96E] border border-[#1C3945] shrink-0">
+                <span className="hidden lg:inline text-xs sm:text-sm font-mono font-semibold uppercase tracking-wider px-2 sm:px-2.5 py-0.5 rounded-full bg-[#102833] text-[#D9B96E] border border-[#1C3945] shrink-0">
                   AWG
                 </span>
                 {isMockMode() && (
-                  <span className="text-xs sm:text-sm font-bold px-2 sm:px-2.5 py-0.5 rounded-full bg-amber-950/80 text-amber-300 border border-amber-600/40 shadow-sm font-mono shrink-0">
+                  <span className="hidden lg:inline text-xs sm:text-sm font-bold px-2 sm:px-2.5 py-0.5 rounded-full bg-amber-950/80 text-amber-300 border border-amber-600/40 shadow-sm font-mono shrink-0">
                     ⚡ Mock
                   </span>
                 )}
               </div>
-              <p className="text-xs sm:text-sm text-[#A8B4B7] tracking-wider font-mono hidden sm:block">
+              <p className="text-xs sm:text-sm text-[#A8B4B7] tracking-wider font-mono hidden lg:block">
                 Кооперативная виртуальная сеть
               </p>
             </div>
@@ -460,27 +460,27 @@ export default function App() {
                 <button
                   onClick={() => handleSwitchMode('client')}
                   aria-label="Клиент"
-                  className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-semibold transition ${
+                  className={`flex items-center space-x-1.5 px-2 sm:px-3 py-1.5 rounded-xl font-mono text-xs font-semibold transition ${
                     appMode === 'client'
                       ? 'bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] text-[#06141B] shadow-md font-bold'
                       : 'text-[#A8B4B7] hover:text-[#F2F0E8]'
                   }`}
                 >
                   <UserIcon className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Клиент</span>
+                  <span className="hidden lg:inline">Клиент</span>
                 </button>
 
                 <button
                   onClick={() => handleSwitchMode('admin')}
                   aria-label="Центр управления"
-                  className={`flex items-center space-x-1.5 px-3 py-1.5 rounded-xl font-mono text-xs font-semibold transition ${
+                  className={`flex items-center space-x-1.5 px-2 sm:px-3 py-1.5 rounded-xl font-mono text-xs font-semibold transition ${
                     appMode === 'admin'
                       ? 'bg-gradient-to-r from-purple-500 via-indigo-500 to-purple-600 text-white shadow-md shadow-purple-900/40 font-bold'
                       : 'text-[#A8B4B7] hover:text-[#F2F0E8]'
                   }`}
                 >
                   <ShieldAlert className="w-3.5 h-3.5 text-purple-400" />
-                  <span className="hidden sm:inline">Центр управления</span>
+                  <span className="hidden lg:inline">Центр управления</span>
                   {adminPendingCount > 0 && (
                     <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse ml-0.5" />
                   )}
@@ -491,7 +491,7 @@ export default function App() {
             <button
               onClick={() => navigateToTab('profile')}
               title="Перейти в Мой профиль"
-              className="text-right hidden sm:block px-3 py-1.5 rounded-xl hover:bg-[#102833] border border-transparent hover:border-[#1C3945] transition group cursor-pointer"
+              className="text-right hidden lg:block px-3 py-1.5 rounded-xl hover:bg-[#102833] border border-transparent hover:border-[#1C3945] transition group cursor-pointer"
             >
               <div className="text-sm font-semibold text-[#F2F0E8] group-hover:text-gold-gradient flex items-center justify-end space-x-1.5 transition">
                 <span>{currentUser.username}</span>
@@ -696,7 +696,7 @@ export default function App() {
           <div key={activeTab} className="animate-fadeIn">
           {activeTab === 'keys' && (
             <div>
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 sm:mb-8">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 mb-6 sm:mb-8">
                 <div>
                   <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#F2F0E8] tracking-wide flex items-center space-x-2">
                     <span>VPN Конфигурации</span>

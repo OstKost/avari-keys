@@ -179,9 +179,9 @@ export const Tooltip: React.FC<TooltipProps> = ({
             }}
             className={`z-[9999] pointer-events-none transition-opacity duration-150 ease-out ${
               isVisible ? 'opacity-100' : 'opacity-0 pointer-events-none'
-            } flex flex-col items-center`}
+            } flex flex-col items-center max-w-[calc(100vw-16px)]`}
           >
-            <div className="bg-[#0A1D26]/95 backdrop-blur-md text-[#F2F0E8] text-[10px] font-mono font-medium py-1 px-2.5 rounded-md border border-[#1C3945] shadow-xl shadow-black/80 whitespace-nowrap tracking-wide flex items-center gap-1.5 border-[#D9B96E]/50 leading-tight">
+            <div className="bg-[#0A1D26]/95 backdrop-blur-md text-[#F2F0E8] text-[10px] font-mono font-medium py-1 px-2.5 rounded-md border border-[#1C3945] shadow-xl shadow-black/80 whitespace-normal break-words max-w-full tracking-wide flex items-center gap-1.5 border-[#D9B96E]/50 leading-tight">
               {content}
             </div>
             <div

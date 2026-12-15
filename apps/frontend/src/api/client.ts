@@ -249,9 +249,9 @@ const realApi = {
     return Array.isArray(data) ? data : [];
   },
 
-  async createKey(nodeId: number, deviceName: string, psk?: boolean, protocol?: ProtocolType): Promise<ClientConfigDetail> {
+  async createKey(nodeId: number, deviceName: string, psk?: boolean, protocol?: ProtocolType, routeBlockedResources = false): Promise<ClientConfigDetail> {
     if (isMockMode()) {
-      return mockApi.createKey(nodeId, deviceName, psk, protocol);
+      return mockApi.createKey(nodeId, deviceName, psk, protocol, routeBlockedResources);
     }
     const res = await fetch(`${API_BASE}/keys`, {
       method: 'POST',
@@ -261,6 +261,7 @@ const realApi = {
         device_name: deviceName,
         psk: psk || false,
         protocol: protocol || 'awg',
+        route_blocked_resources: protocol === 'awg' && routeBlockedResources,
       }),
     });
     if (res.status === 409) throw new KeyNameConflictError();
@@ -276,6 +277,13 @@ const realApi = {
       headers: getAuthHeaders(),
     });
     return handleResponse<ClientConfigDetail>(res);
+  },
+
+  async updateKeyRoutes(id: number, enabled: boolean): Promise<boolean> {
+    if (isMockMode()) return mockApi.updateKeyRoutes(id, enabled);
+    const res = await fetch(`${API_BASE}/keys/${id}/routes`, { method: 'PUT', headers: getAuthHeaders(), body: JSON.stringify({ route_blocked_resources: enabled }) });
+    const data = await handleResponse<{ route_blocked_resources: boolean }>(res);
+    return data.route_blocked_resources;
   },
 
   async deleteKey(id: number, force = false): Promise<{ success: boolean; message: string }> {

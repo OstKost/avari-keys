@@ -34,7 +34,7 @@ interface Props {
   currentUser?: User | null;
   onBack: () => void;
   onDiagnoseNode?: (nodeId: number) => void;
-  onCreate: (nodeId: number, deviceName: string, psk: boolean, protocol?: ProtocolType) => Promise<void>;
+  onCreate: (nodeId: number, deviceName: string, psk: boolean, protocol?: ProtocolType, routeBlockedResources?: boolean) => Promise<void>;
 }
 
 export type WizardMode = 'casual' | 'expert';
@@ -219,6 +219,7 @@ export const CreateKeyPage: React.FC<Props> = ({
   // Casual Mode State
   const [goal, setGoal] = useState<ScenarioGoal>('smart');
   const [splitTunneling, setSplitTunneling] = useState<boolean>(true);
+
   const [showAlternativeProtocols, setShowAlternativeProtocols] = useState(false);
 
   // Helper: Find best protocol for goal
@@ -480,7 +481,8 @@ export const CreateKeyPage: React.FC<Props> = ({
         selectedNodeId,
         cleanName,
         protocol === 'awg' ? psk : false,
-        protocol
+        protocol,
+        protocol === 'awg' ? splitTunneling : false
       );
     } catch (err: any) {
       setError(err.message || 'Ошибка создания ключа');
@@ -948,7 +950,7 @@ export const CreateKeyPage: React.FC<Props> = ({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-serif font-bold text-sm sm:text-base text-[#F2F0E8]">
-                        Раздельное туннелирование (Split Tunneling)
+                        Выбранные ресурсы через VPN
                       </span>
                       <span className="text-[10px] font-mono font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-emerald-950/80 text-emerald-300 border border-emerald-500/40">
                         Рекомендуется
@@ -957,11 +959,11 @@ export const CreateKeyPage: React.FC<Props> = ({
                     <p className="text-xs text-[#A8B4B7] mt-1.5 leading-relaxed">
                       {splitTunneling ? (
                         <span>
-                          <strong className="text-emerald-400">Российские сайты</strong> (Госуслуги, Сбер, Тинькофф, Avito, Кинопоиск) работают <strong>напрямую на максимальной скорости</strong>. Зарубежные сайты, YouTube и нейросети — через защищенный VPN.
+                          Через VPN пойдут популярные заблокированные в России ресурсы: Instagram, Facebook, YouTube, Google, ChatGPT, Claude и другие. Остальные адреса пойдут напрямую.
                         </span>
                       ) : (
                         <span>
-                          Весь интернет-трафик направляется через заграничный узел. Некоторые российские сервисы могут блокировать доступ с зарубежных IP.
+                          Все адреса будут идти напрямую, без VPN.
                         </span>
                       )}
                     </p>
@@ -1368,10 +1370,10 @@ export const CreateKeyPage: React.FC<Props> = ({
                   />
                   <div className="min-w-0">
                     <span className="font-serif font-bold text-xs sm:text-sm text-[#F2F0E8] truncate block">
-                      Раздельное туннелирование (Split Tunneling)
+                      Выбранные ресурсы через VPN
                     </span>
                     <p className="text-[11px] text-[#8C9BA0] leading-tight truncate">
-                      Пропускать российские сайты напрямую в обход VPN
+                      Через VPN пойдут популярные заблокированные ресурсы: Meta/Instagram, Google/YouTube, ChatGPT, Claude и другие. IP могут быть общими для других сайтов; список обновляется автоматически.
                     </p>
                   </div>
                 </div>

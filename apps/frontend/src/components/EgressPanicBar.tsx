@@ -83,21 +83,21 @@ export function EgressPanicBar({ onNavigateNodes }: EgressPanicBarProps) {
   return (
     <div className="mb-6 p-3 sm:p-4 rounded-2xl bg-gradient-to-r from-[#06141B] via-[#0D1826] to-[#120B22] border border-[#1C3945] shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs font-mono">
       {/* Active Egress Info */}
-      <div className="flex items-center space-x-3">
+      <div className="flex items-center space-x-3 min-w-0">
         <div className="w-8 h-8 rounded-xl bg-purple-950/80 border border-purple-600/40 flex items-center justify-center text-purple-300 shrink-0">
           <Zap className="w-4 h-4 text-purple-300 animate-pulse" />
         </div>
-        <div>
-          <div className="flex items-center space-x-2">
+        <div className="min-w-0">
+          <div className="flex items-center flex-wrap gap-x-2 gap-y-1">
             <span className="text-[11px] uppercase tracking-wider text-[#A8B4B7] whitespace-nowrap shrink-0">
               Каскадный Egress:
             </span>
-            <span className="font-bold text-[#F0D48D] text-sm whitespace-nowrap">
+            <span className="font-bold text-[#F0D48D] text-sm break-words min-w-0">
               {activeTarget?.label || egressData?.active_interface || 'Авто'}
             </span>
             <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shrink-0" />
           </div>
-          <div className="text-[11px] text-[#718187] flex items-center space-x-2 mt-0.5">
+          <div className="text-[11px] text-[#718187] flex items-center flex-wrap gap-x-2 mt-0.5">
             <span className="whitespace-nowrap">Кластер: {onlineNodesCount}/{nodes.length} онлайн</span>
             {activeTarget?.passed_checks !== undefined && (
               <>

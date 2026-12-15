@@ -404,6 +404,24 @@ CREATE TABLE IF NOT EXISTS torrent_blocklist (
 				return nil
 			},
 		},
+		{
+			version:     8,
+			description: "client_awg_route_presets",
+			apply: func(db *sql.DB) error {
+				return addColumnIfNotExists(db, "client_configs", "route_presets", "TEXT NOT NULL DEFAULT '[]'")
+			},
+		},
+		{
+			version:     9,
+			description: "blocked_resource_routes",
+			apply: func(db *sql.DB) error {
+				if err := addColumnIfNotExists(db, "client_configs", "route_blocked_resources", "INTEGER NOT NULL DEFAULT 0"); err != nil {
+					return err
+				}
+				_, err := db.Exec(`CREATE TABLE IF NOT EXISTS blocked_resource_routes_snapshot (id INTEGER PRIMARY KEY CHECK(id=1), cidrs TEXT NOT NULL, sha256 TEXT NOT NULL, updated_at DATETIME NOT NULL);`)
+				return err
+			},
+		},
 	}
 
 	for _, m := range migrations {
@@ -431,6 +449,24 @@ CREATE TABLE IF NOT EXISTS torrent_blocklist (
 	}
 
 	return nil
+}
+
+func (s *Storage) UpdateClientConfigRoutePresets(ctx context.Context, id int64, presets string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE client_configs SET route_presets = ? WHERE id = ?`, presets, id)
+	return err
+}
+
+func (s *Storage) UpdateClientRouteBlockedResources(ctx context.Context, id int64, enabled bool) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE client_configs SET route_blocked_resources=? WHERE id=?`, enabled, id)
+	return err
+}
+func (s *Storage) SaveBlockedResourceRoutes(ctx context.Context, cidrs, sha string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO blocked_resource_routes_snapshot(id,cidrs,sha256,updated_at) VALUES(1,?,?,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET cidrs=excluded.cidrs,sha256=excluded.sha256,updated_at=excluded.updated_at`, cidrs, sha)
+	return err
+}
+func (s *Storage) GetBlockedResourceRoutes(ctx context.Context) (cidrs, sha, updated string, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT cidrs,sha256,updated_at FROM blocked_resource_routes_snapshot WHERE id=1`).Scan(&cidrs, &sha, &updated)
+	return
 }
 
 func (s *Storage) ensureAdminUser() error {
@@ -1372,7 +1408,7 @@ func (s *Storage) GetClientConfigByID(ctx context.Context, id int64) (*models.Cl
 	var totalRx, totalTx, handshakeEpoch int64
 	err := s.db.QueryRowContext(ctx, `
 		SELECT c.id, c.user_id, COALESCE(u.username, ''), c.node_id, c.client_name, c.device_name,
-		       COALESCE(c.public_key, ''), COALESCE(c.allocated_ip, ''), COALESCE(c.protocol, 'awg'),
+		       COALESCE(c.public_key, ''), COALESCE(c.allocated_ip, ''), COALESCE(c.protocol, 'awg'), COALESCE(c.route_presets, '[]'), COALESCE(c.route_blocked_resources, 0),
 		       c.total_rx_bytes, c.total_tx_bytes, c.last_handshake_epoch, c.created_at,
 		       COALESCE(n.name, ''), COALESCE(n.type, 'direct'), COALESCE(n.country_code, '')
 		FROM client_configs c
@@ -1380,7 +1416,7 @@ func (s *Storage) GetClientConfigByID(ctx context.Context, id int64) (*models.Cl
 		LEFT JOIN users u ON c.user_id = u.id
 		WHERE c.id = ?
 	`, id).Scan(&c.ID, &c.UserID, &c.Username, &c.NodeID, &c.ClientName, &c.DeviceName,
-		&c.PublicKey, &c.AllocatedIP, &c.Protocol, &totalRx, &totalTx, &handshakeEpoch, &c.CreatedAt,
+		&c.PublicKey, &c.AllocatedIP, &c.Protocol, &c.RoutePresets, &c.RouteBlockedResources, &totalRx, &totalTx, &handshakeEpoch, &c.CreatedAt,
 		&c.NodeName, &c.NodeType, &c.NodeCountryCode)
 	if err != nil {
 		return nil, err
@@ -1405,7 +1441,7 @@ func (s *Storage) GetClientConfigByID(ctx context.Context, id int64) (*models.Cl
 func (s *Storage) ListClientConfigsByUser(ctx context.Context, userID int64) ([]models.ClientConfig, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT c.id, c.user_id, COALESCE(u.username, ''), c.node_id, c.client_name, c.device_name,
-		       COALESCE(c.public_key, ''), COALESCE(c.allocated_ip, ''), COALESCE(c.protocol, 'awg'),
+		       COALESCE(c.public_key, ''), COALESCE(c.allocated_ip, ''), COALESCE(c.protocol, 'awg'), COALESCE(c.route_presets, '[]'), COALESCE(c.route_blocked_resources, 0),
 		       c.total_rx_bytes, c.total_tx_bytes, c.last_handshake_epoch, c.created_at,
 		       COALESCE(n.name, ''), COALESCE(n.type, 'direct'), COALESCE(n.country_code, '')
 		FROM client_configs c
@@ -1426,7 +1462,7 @@ func (s *Storage) ListClientConfigsByUser(ctx context.Context, userID int64) ([]
 		var c models.ClientConfig
 		var totalRx, totalTx, handshakeEpoch int64
 		if err := rows.Scan(&c.ID, &c.UserID, &c.Username, &c.NodeID, &c.ClientName, &c.DeviceName,
-			&c.PublicKey, &c.AllocatedIP, &c.Protocol, &totalRx, &totalTx, &handshakeEpoch, &c.CreatedAt,
+			&c.PublicKey, &c.AllocatedIP, &c.Protocol, &c.RoutePresets, &c.RouteBlockedResources, &totalRx, &totalTx, &handshakeEpoch, &c.CreatedAt,
 			&c.NodeName, &c.NodeType, &c.NodeCountryCode); err != nil {
 			return nil, err
 		}
@@ -1489,6 +1525,24 @@ func (s *Storage) ListAllClientConfigs(ctx context.Context) ([]models.ClientConf
 		list = append(list, c)
 	}
 	return list, nil
+}
+
+// ListNodeKeyOwners returns the users with at least one key on the node.
+func (s *Storage) ListNodeKeyOwners(ctx context.Context, nodeID int64) ([]int64, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT user_id FROM client_configs WHERE node_id = ?`, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var owners []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		owners = append(owners, id)
+	}
+	return owners, rows.Err()
 }
 
 func (s *Storage) ListClientConfigsByNodeID(ctx context.Context, nodeID int64) ([]models.ClientConfig, error) {
