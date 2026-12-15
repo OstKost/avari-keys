@@ -160,7 +160,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
       setIsAdmin(resp.is_admin);
     } catch (err: any) {
       console.warn('[Telegram Mini App] Auth failed:', err);
-      if (err?.error === 'unlinked_chat' || !err?.is_linked) {
+      if (err?.error === 'unlinked_chat' || err?.message === 'unlinked_chat' || err?.is_linked === false) {
         setIsUnlinked(true);
       } else {
         setAuthError(err.message || 'Ошибка авторизации Telegram');
@@ -498,6 +498,20 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
 
         <div className="text-center text-[11px] text-slate-600 pb-2">
           Avari Keys • Telegram Mini App {__APP_VERSION__}
+        </div>
+      </div>
+    );
+  }
+
+  if (authError) {
+    return (
+      <div className="min-h-screen bg-[#040B0F] text-slate-100 flex flex-col items-center justify-center p-5 text-center font-sans">
+        <div role="alert" className="w-full max-w-sm rounded-2xl border border-rose-500/30 bg-slate-900 p-5">
+          <h2 className="text-lg font-bold text-white mb-2">Не удалось подключиться</h2>
+          <p className="text-sm text-rose-300 break-words">{authError}</p>
+          <button type="button" onClick={authenticate} className="w-full mt-4 py-3 px-4 rounded-xl bg-cyan-800 text-white font-medium text-sm">
+            Попробовать снова
+          </button>
         </div>
       </div>
     );
@@ -1130,12 +1144,6 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
           </div>
         )}
 
-        {authError && (
-          <div className="p-3 mb-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
-            {authError}
-          </div>
-        )}
-
         {/* App Header */}
         <div className="flex items-center justify-between mb-4">
           <div className="flex items-center gap-2">
@@ -1172,7 +1180,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
       {/* CREATE KEY MODAL / BOTTOM SHEET */}
       {showCreateKey && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-3">
-          <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-4 animate-in slide-in-from-bottom duration-200">
+          <div className="w-full max-w-sm max-h-[calc(100dvh-1.5rem)] overflow-y-auto overscroll-contain bg-slate-900 border border-slate-800 rounded-3xl p-5 space-y-4 animate-in slide-in-from-bottom duration-200">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Plus className="w-4 h-4 text-cyan-400" /> Новый VPN-ключ

@@ -1418,6 +1418,35 @@ func (b *Bot) NotifyUpdate(node models.Node, current, latest string) error {
 	return lastErr
 }
 
+// broadcastNodeAlert sends node events to subscribed administrators and key owners.
+func (b *Bot) broadcastNodeAlert(node models.Node, message string) {
+	if !b.IsEnabled() || b.storage == nil {
+		return
+	}
+	ctx := context.Background()
+	chats, err := b.storage.ListTelegramChats(ctx)
+	if err != nil {
+		log.Printf("[TELEGRAM] Failed to list alert subscribers: %v", err)
+		return
+	}
+	userIDs, err := b.storage.ListNodeKeyOwners(ctx, node.ID)
+	if err != nil {
+		log.Printf("[TELEGRAM] Failed to list node key owners: %v", err)
+	}
+	owners := make(map[int64]bool)
+	for _, userID := range userIDs {
+		owners[userID] = true
+	}
+	for _, chat := range chats {
+		if !chat.AlertsEnabled || (!chat.IsAdmin && (err != nil || chat.UserID == nil || !owners[*chat.UserID])) {
+			continue
+		}
+		if sendErr := b.SendMessage(chat.ChatID, message, "HTML"); sendErr != nil {
+			log.Printf("[TELEGRAM] Failed to send node alert to chat %d: %v", chat.ChatID, sendErr)
+		}
+	}
+}
+
 // NotifyNodeDown sends a concise downtime alert.
 func (b *Bot) NotifyNodeDown(node models.Node, reason string) {
 	b.mu.RLock()
@@ -1436,7 +1465,7 @@ func (b *Bot) NotifyNodeDown(node models.Node, reason string) {
 		node.ID,
 		reason,
 	)
-	_ = b.BroadcastAlert(msg)
+	b.broadcastNodeAlert(node, msg)
 }
 
 // NotifyNodeRecovered sends a concise recovery notification.
@@ -1456,7 +1485,7 @@ func (b *Bot) NotifyNodeRecovered(node models.Node, latencyMs int64) {
 		node.ID,
 		latencyMs,
 	)
-	_ = b.BroadcastAlert(msg)
+	b.broadcastNodeAlert(node, msg)
 }
 
 // NotifyNodeBlocked sends a concise alert when a server IP is blocked from Russia.
@@ -1484,7 +1513,7 @@ func (b *Bot) NotifyNodeBlocked(node models.Node, reason string) {
 		node.ID,
 		reason,
 	)
-	_ = b.BroadcastAlert(msg)
+	b.broadcastNodeAlert(node, msg)
 }
 
 // NotifyNodeUnblocked sends a concise alert when a blocked server becomes reachable again.
@@ -1507,7 +1536,7 @@ func (b *Bot) NotifyNodeUnblocked(node models.Node, latencyMs int64) {
 		node.ID,
 		latencyMs,
 	)
-	_ = b.BroadcastAlert(msg)
+	b.broadcastNodeAlert(node, msg)
 }
 
 // NotifyCascadeFailover sends a concise cascade egress failover notification to admins.
@@ -1545,7 +1574,7 @@ func (b *Bot) NotifyCascadeFailover(node models.Node, oldIf, newIf, oldLabel, ne
 		newIf,
 		reason,
 	)
-	_ = b.BroadcastAlert(msg)
+	b.broadcastNodeAlert(node, msg)
 }
 
 // NotifyCascadeEgressFrozen sends a concise alert about frozen WireGuard cascade egress session.
@@ -1589,7 +1618,7 @@ func (b *Bot) NotifyCascadeEgressFrozen(node models.Node, target models.EgressTa
 		target.Interface,
 		ageStr,
 	)
-	_ = b.BroadcastAlert(msg)
+	b.broadcastNodeAlert(node, msg)
 }
 
 // NotifyCascadeEgressRecovered sends a concise notification when a frozen cascade egress session recovers.
@@ -1627,7 +1656,7 @@ func (b *Bot) NotifyCascadeEgressRecovered(node models.Node, target models.Egres
 		label,
 		target.Interface,
 	)
-	_ = b.BroadcastAlert(msg)
+	b.broadcastNodeAlert(node, msg)
 }
 
 // NotifyNewUser sends a concise alert about new user registration pending approval.

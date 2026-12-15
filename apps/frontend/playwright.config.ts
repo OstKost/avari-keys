@@ -9,7 +9,6 @@ export default defineConfig({
   workers: 2,
   reporter: 'list',
   use: {
-    channel: 'chrome',
     baseURL: 'http://localhost:5173',
     trace: 'on-first-retry',
   },
@@ -19,6 +18,7 @@ export default defineConfig({
       use: {
         ...devices['iPhone 13'],
         browserName: 'chromium',
+        channel: 'chrome',
       },
     },
     {
@@ -26,6 +26,7 @@ export default defineConfig({
       use: {
         ...devices['Pixel 5'],
         browserName: 'chromium',
+        channel: 'chrome',
       },
     },
     {
@@ -33,8 +34,16 @@ export default defineConfig({
       use: {
         ...devices['Desktop Chrome'],
         browserName: 'chromium',
+        channel: 'chrome',
       },
     },
+    ...(process.env.PLAYWRIGHT_WEBKIT === '1' ? [{
+      name: 'Mobile Safari (iPhone 13)',
+      use: {
+        ...devices['iPhone 13'],
+        browserName: 'webkit' as const,
+      },
+    }] : []),
   ],
   webServer: {
     command: 'npm run dev:mock -- --port 5173 --strictPort',

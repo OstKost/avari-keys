@@ -58,6 +58,7 @@ type Server struct {
 	keyCreateMu     [64]sync.Mutex
 	trafficCancel   context.CancelFunc
 	trafficDone     chan struct{}
+	routesCancel    context.CancelFunc
 	authLimiter     *IPRateLimiter
 	resetLimiter    *IPRateLimiter
 	miniAppLimiter  *IPRateLimiter
@@ -160,6 +161,9 @@ func NewServer(cfg Config, s *storage.Storage) *Server {
 
 // StartBackgroundWorkers launches Telegram bot polling, HealthChecker, and Retention Worker.
 func (s *Server) StartBackgroundWorkers(ctx context.Context) {
+	routesCtx, cancelRoutes := context.WithCancel(ctx)
+	s.routesCancel = cancelRoutes
+	go s.runBlockedRoutesUpdater(routesCtx)
 	s.startTrafficSync(ctx)
 	if s.telegramBot != nil && s.telegramBot.IsEnabled() {
 		s.telegramBot.Start(ctx)
@@ -174,6 +178,10 @@ func (s *Server) StartBackgroundWorkers(ctx context.Context) {
 
 // StopBackgroundWorkers gracefully stops background workers.
 func (s *Server) StopBackgroundWorkers() {
+	if s.routesCancel != nil {
+		s.routesCancel()
+		s.routesCancel = nil
+	}
 	if s.trafficCancel != nil {
 		s.trafficCancel()
 		<-s.trafficDone
@@ -292,6 +300,7 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/keys", auth.RequireAuth(s.handleListUserKeys))
 	s.mux.HandleFunc("POST /api/v1/keys", auth.RequireAuth(s.handleCreateKey))
 	s.mux.HandleFunc("GET /api/v1/keys/{id}", auth.RequireAuth(s.handleGetKey))
+	s.mux.HandleFunc("PUT /api/v1/keys/{id}/routes", auth.RequireAuth(s.handleUpdateKeyRoutes))
 	s.mux.HandleFunc("DELETE /api/v1/keys/{id}", auth.RequireAuth(s.handleDeleteKey))
 
 	// Admin Routes

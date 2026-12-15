@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { animatedPortal } from './animatedPortal';
 import { CreditCard, Clock, CheckCircle2, ShieldCheck, Sparkles } from 'lucide-react';
 
 interface BillingReminderModalProps {
@@ -39,9 +40,9 @@ export function BillingReminderModal({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040C10]/80 backdrop-blur-md animate-fadeIn">
-      <div className="relative w-full max-w-lg bg-[#0A1D26] border-2 border-[#D9B96E]/50 rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden text-[#F2F0E8] selection:bg-[#D9B96E]/30">
+  return animatedPortal(
+    <div className="fixed inset-0 z-[999] flex items-center justify-center p-4 bg-[#040C10]/80 backdrop-blur-md overflow-y-auto">
+      <div className="relative my-auto w-full max-w-lg bg-[#0A1D26] border-2 border-[#D9B96E]/50 rounded-3xl p-6 sm:p-8 shadow-2xl overflow-hidden text-[#F2F0E8] selection:bg-[#D9B96E]/30">
         
         {/* Elven background glow */}
         <div className="absolute top-0 right-0 w-72 h-72 bg-[radial-gradient(circle_at_100%_0%,rgba(217,185,110,0.15)_0%,transparent_70%)] pointer-events-none" />
@@ -99,7 +100,7 @@ export function BillingReminderModal({
             <span>{loadingPay ? 'Сохранение...' : 'Оплачено'}</span>
           </button>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               onClick={handleSnooze}
               disabled={loadingPay || loadingSnooze}
@@ -120,6 +121,6 @@ export function BillingReminderModal({
           </div>
         </div>
       </div>
-    </div>
+    </div>, document.body
   );
 }

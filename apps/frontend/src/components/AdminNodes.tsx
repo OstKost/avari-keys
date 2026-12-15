@@ -1247,7 +1247,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                   )}
 
                   {/* Health Badges Mini-Grid */}
-                  <div className="grid grid-cols-2 gap-2 pt-1">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     <NodeHealthBadge label="Сервер" status={node.server_status} />
                     <NodeHealthBadge label="Сеть" status={node.network_status} />
                     <NodeAPIStatus status={node.api_status} />

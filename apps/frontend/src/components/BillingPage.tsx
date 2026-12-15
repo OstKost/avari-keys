@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { animatedPortal } from './animatedPortal';
 import {
   CreditCard,
   CheckCircle2,
@@ -627,9 +628,9 @@ export function BillingPage({ currentUser }: BillingPageProps) {
       )}
 
       {/* Confirmation Payment Modal */}
-      {showPayModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#040C10]/80 backdrop-blur-md animate-fadeIn">
-          <div className="relative w-full max-w-md bg-[#0A1D26] border border-[#D9B96E]/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-[#F2F0E8]">
+      {showPayModal && animatedPortal(
+        <div className="fixed inset-0 z-[999] flex items-center justify-center p-4 bg-[#040C10]/80 backdrop-blur-md overflow-y-auto">
+          <div className="relative my-auto w-full max-w-md bg-[#0A1D26] border border-[#D9B96E]/40 rounded-3xl p-6 sm:p-8 shadow-2xl text-[#F2F0E8]">
             <div className="flex items-center space-x-3 mb-6">
               <div className="p-3 rounded-2xl bg-[#102833] text-[#D9B96E] border border-[#1C3945]">
                 <CheckCircle2 className="w-6 h-6" />
@@ -716,7 +717,7 @@ export function BillingPage({ currentUser }: BillingPageProps) {
               </button>
             </div>
           </div>
-        </div>
+        </div>, document.body
       )}
     </div>
   );

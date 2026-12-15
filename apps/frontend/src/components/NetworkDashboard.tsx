@@ -311,18 +311,18 @@ export function NetworkDashboard({ currentUser, onNavigateTab }: NetworkDashboar
             </div>
 
             <div className="space-y-2 font-sans text-xs sm:text-sm">
-              <div className="flex justify-between items-center bg-[#06141B]/70 p-2.5 rounded-xl border border-[#1C3945]/70">
-                <div className="flex items-center space-x-2 whitespace-nowrap">
+              <div className="flex flex-wrap gap-2 justify-between items-center bg-[#06141B]/70 p-2.5 rounded-xl border border-[#1C3945]/70">
+                <div className="flex items-center space-x-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-amber-400 shrink-0" />
-                  <span className="text-[#F2F0E8] font-medium whitespace-nowrap">Каскадные подключения:</span>
+                  <span className="text-[#F2F0E8] font-medium">Каскадные подключения:</span>
                 </div>
                 <span className="font-mono text-[#D9B96E] whitespace-nowrap shrink-0">
                   {stats.topology_breakdown.cascade_traffic_formatted}
                 </span>
               </div>
 
-              <div className="flex justify-between items-center bg-[#06141B]/70 p-2.5 rounded-xl border border-[#1C3945]/70">
-                <div className="flex items-center space-x-2 whitespace-nowrap">
+              <div className="flex flex-wrap gap-2 justify-between items-center bg-[#06141B]/70 p-2.5 rounded-xl border border-[#1C3945]/70">
+                <div className="flex items-center space-x-2">
                   <span className="w-2.5 h-2.5 rounded-full bg-[#6EA8C4] shrink-0" />
                   <span className="text-[#F2F0E8] font-medium whitespace-nowrap">Прямые подключения:</span>
                 </div>
@@ -466,8 +466,8 @@ export function NetworkDashboard({ currentUser, onNavigateTab }: NetworkDashboar
                     <span className="font-mono text-[#F2F0E8] whitespace-nowrap">{n.latency_ms} ms</span>
                   </div>
 
-                  <div className="flex justify-between items-center gap-2">
-                    <span className="text-[#718187] whitespace-nowrap">Пиров подключено:</span>
+                  <div className="flex flex-wrap justify-between items-center gap-x-2">
+                    <span className="text-[#718187]">Пиров подключено:</span>
                     <span className="font-mono text-[#D9B96E] whitespace-nowrap">{n.peer_count} устройств</span>
                   </div>
 

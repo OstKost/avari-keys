@@ -141,6 +141,7 @@ export interface ClientConfigSummary {
   node_type?: 'cascade' | 'direct';
   node_country_code?: string;
   protocol?: ProtocolType;
+  route_blocked_resources?: boolean;
   last_handshake?: string;
   total_traffic_bytes?: number;
   month_traffic_bytes?: number;
@@ -167,6 +168,8 @@ export interface ClientConfigDetail {
   node_name: string;
   node_type: 'cascade' | 'direct';
   protocol?: ProtocolType;
+  route_presets?: string[];
+  route_blocked_resources?: boolean;
   config: string;
   qr_code?: string;
   vpn_uri?: string;

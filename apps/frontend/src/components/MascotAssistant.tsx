@@ -433,7 +433,7 @@ export function FloatingMascot({
       {/* Quick Menu Popover (Safe bounds on small mobile screens) */}
       {isOpen && (
         <div className="mb-3 w-80 max-w-[calc(100vw-2rem)] gold-rotating-border animate-slideUp">
-          <div className="gold-rotating-border-content p-4 sm:p-5">
+          <div className="gold-rotating-border-content p-4 sm:p-5 max-h-[calc(100dvh-7rem)] overflow-y-auto overscroll-contain">
             <div className="flex items-center justify-between pb-3 border-b border-[#1C3945]">
               <div className="flex items-center space-x-2.5">
                 <div className="w-8 h-8 rounded-full overflow-hidden border border-[#D9B96E] bg-[#06141B] shrink-0">
@@ -497,12 +497,15 @@ export function FloatingMascot({
       )}
 
       {/* Floating Trigger Button with Circular Face Avatar and Rotating Sheen Bubble */}
-      <div 
+      <button
+        type="button"
+        aria-label={isOpen ? 'Закрыть помощника Ари' : 'Открыть помощника Ари'}
+        aria-expanded={isOpen}
         onClick={() => setIsOpen(!isOpen)}
         className="flex items-center space-x-2.5 sm:space-x-3 cursor-pointer group"
       >
         {!isOpen && (
-          <div className="gold-rotating-border">
+          <div className="hidden sm:block gold-rotating-border">
             <div className="gold-rotating-border-content py-1.5 px-3 sm:py-2 sm:px-3.5 text-xs font-sans flex items-center space-x-2">
               <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span className="font-serif font-bold text-[#F0D48D]">Нужна помощь?</span>
@@ -521,7 +524,7 @@ export function FloatingMascot({
           </div>
           <span className="absolute bottom-0 right-0 w-3 sm:w-3.5 h-3 sm:h-3.5 bg-emerald-400 rounded-full border-2 border-[#06141B]" />
         </div>
-      </div>
+      </button>
     </div>
   );
 }

@@ -876,6 +876,7 @@ export const mockApi = {
           node_type: k.node_type,
           node_country_code: matchedNode?.country_code,
           protocol: k.protocol || 'awg',
+          route_blocked_resources: k.route_blocked_resources,
           last_handshake: k.last_handshake || '10 минут назад',
           total_traffic_bytes: k.total_traffic_bytes || 524288000,
           month_traffic_bytes: k.month_traffic_bytes || 524288000,
@@ -901,7 +902,7 @@ export const mockApi = {
     ];
   },
 
-  async createKey(nodeId: number, deviceName: string, psk?: boolean, protocol?: ProtocolType): Promise<ClientConfigDetail> {
+  async createKey(nodeId: number, deviceName: string, psk?: boolean, protocol?: ProtocolType, routeBlockedResources = false): Promise<ClientConfigDetail> {
     if (!mockCurrentUser.is_active) throw new Error('Учётная запись не активирована');
     deviceName = deviceName.trim() || 'device';
     if (Array.from(deviceName).length > MAX_KEY_NAME_LENGTH) {
@@ -978,6 +979,11 @@ bandwidth:
       vpnUri = `mierus://${clientName}:${pass}@${server}:${port}?profile=${clientName}&port=${port}&protocol=TCP#${clientName}`;
     }
 
+    if ((!protocol || protocol === 'awg') && routeBlockedResources) {
+      const routes = ['31.13.64.0/18', '142.250.0.0/15', '149.154.160.0/20', '104.18.0.0/15'];
+      config = config.replace(/AllowedIPs\s*=\s*([^\n]+)/, `AllowedIPs = ${routes.join(', ')}`);
+    }
+
     const newKeyDetail: ClientConfigDetail & { user_id: number } = {
       id,
       user_id: mockCurrentUser.id,
@@ -987,6 +993,7 @@ bandwidth:
       node_name: nodeName,
       node_type: nodeType,
       protocol: protocol || 'awg',
+      route_blocked_resources: routeBlockedResources,
       config,
       vpn_uri: vpnUri,
       created_at: new Date().toISOString(),
@@ -1000,6 +1007,21 @@ bandwidth:
     const key = mockKeys.find((k) => k.id === id);
     if (!key) throw new Error('Ключ не найден');
     return key;
+  },
+
+  async updateKeyRoutes(id: number, enabled: boolean): Promise<boolean> {
+    const key = mockKeys.find((k) => k.id === id);
+    if (!key) throw new Error('Ключ не найден');
+    if (key.protocol && key.protocol !== 'awg') throw new Error('Маршруты доступны только для AWG');
+    key.route_blocked_resources = enabled;
+    const lines = key.config.split(/\r?\n/);
+    const i = lines.findIndex((line) => /^AllowedIPs\s*=/i.test(line));
+    if (i >= 0) lines[i] = enabled ? 'AllowedIPs = 31.13.64.0/18, 142.250.0.0/15, 149.154.160.0/20, 104.18.0.0/15' : 'AllowedIPs = 0.0.0.0/0, ::/0';
+    key.config = lines.join('\n');
+    key.qr_code = undefined;
+    key.vpn_qr_code = undefined;
+    key.vpn_uri = undefined;
+    return enabled;
   },
 
   async deleteKey(id: number): Promise<{ success: boolean; message: string }> {

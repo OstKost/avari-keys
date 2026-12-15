@@ -151,13 +151,13 @@ export function TrafficPolicySettings() {
 
         <button type="button" disabled={saving} onClick={handleReset} className="text-xs text-[#D9B96E] mb-3 disabled:opacity-50">Восстановить стандартный список</button>
 
-        <form onSubmit={handleAdd} className="flex gap-2 mb-3">
+        <form onSubmit={handleAdd} className="flex flex-col sm:flex-row gap-2 mb-3">
           <input
             type="text"
             value={newDomain}
             onChange={(e) => setNewDomain(e.target.value)}
             placeholder="например: tracker.example.com"
-            className="flex-1 bg-[#0A1D26] border border-[#1C3945] focus:border-[#D9B96E] rounded-xl px-4 py-2.5 text-sm text-[#F2F0E8] font-mono focus:outline-none placeholder:text-slate-600 transition"
+            className="flex-1 min-w-0 bg-[#0A1D26] border border-[#1C3945] focus:border-[#D9B96E] rounded-xl px-4 py-2.5 text-sm text-[#F2F0E8] font-mono focus:outline-none placeholder:text-slate-600 transition"
           />
           <button
             type="submit"

@@ -2,6 +2,9 @@
 
 ## 📋 Kanban Board
 
+- Done — [TASK-127](./tasks/TASK-127-mobile-interface-audit.md)
+- Done — [TASK-126](./tasks/TASK-126-node-telegram-recipients.md)
+
 Порядок завершения и пошаговые инструкции:
 
 - **P0.** [TASK-108](./tasks/TASK-108-slave-loopback-bind.md#пошаговое-выполнение-и-приёмка), [TASK-107](./tasks/TASK-107-hysteria-caddy-certificate-renewal.md#пошаговое-выполнение-и-приёмка), [TASK-104](./tasks/TASK-104-server-gate-protocol-client-compatibility.md#пошаговое-выполнение-и-приёмка), [TASK-085](./tasks/TASK-085-auto-update-release-monitoring.md#пошаговое-выполнение-и-приёмка).
@@ -30,7 +33,7 @@
 | | | | | [TASK-103](./tasks/TASK-103-reconcile-s2-keys-after-rebuild.md) |
 | | | [TASK-104](./tasks/TASK-104-server-gate-protocol-client-compatibility.md) | | |
 | | | | | [TASK-105](./tasks/TASK-105-secure-idempotent-cluster-bootstrap.md), [TASK-100](./tasks/TASK-100-slave-protocol-health-false-positive.md) |
-| | | | | [TASK-124](./tasks/TASK-124-integration-release.md) |
+| | | [TASK-125](./tasks/TASK-125-awg-client-route-presets.md) | | [TASK-124](./tasks/TASK-124-integration-release.md) |
 | | | [TASK-106](./tasks/TASK-106-server-gate-openapi-drift.md) | | |
 | | | [TASK-107](./tasks/TASK-107-hysteria-caddy-certificate-renewal.md) | | |
 | | | [TASK-108](./tasks/TASK-108-slave-loopback-bind.md) | | |

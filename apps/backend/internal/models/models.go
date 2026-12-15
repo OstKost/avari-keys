@@ -154,6 +154,8 @@ type ClientConfig struct {
 	NodeType              string    `json:"node_type,omitempty"`
 	NodeCountryCode       string    `json:"node_country_code,omitempty"`
 	Protocol              string    `json:"protocol,omitempty"` // "awg", "hysteria2", or "mieru"
+	RoutePresets          string    `json:"route_presets,omitempty"`
+	RouteBlockedResources bool      `json:"route_blocked_resources"`
 	LastHandshake         string    `json:"last_handshake,omitempty"`
 	LastHandshakeEpoch    int64     `json:"last_handshake_epoch,omitempty"`
 	IsOnline              bool      `json:"is_online,omitempty"`
@@ -206,10 +208,16 @@ type LoginResponse struct {
 }
 
 type CreateKeyRequest struct {
-	NodeID     int64  `json:"node_id"`
-	DeviceName string `json:"device_name"`
-	PSK        bool   `json:"psk,omitempty"`
-	Protocol   string `json:"protocol,omitempty"` // "awg", "hysteria2", or "mieru"
+	NodeID                int64    `json:"node_id"`
+	DeviceName            string   `json:"device_name"`
+	PSK                   bool     `json:"psk,omitempty"`
+	Protocol              string   `json:"protocol,omitempty"` // "awg", "hysteria2", or "mieru"
+	RoutePresets          []string `json:"route_presets,omitempty"`
+	RouteBlockedResources bool     `json:"route_blocked_resources,omitempty"`
+}
+
+type UpdateKeyRoutesRequest struct {
+	RouteBlockedResources bool `json:"route_blocked_resources"`
 }
 
 type AddNodeRequest struct {

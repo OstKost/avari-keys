@@ -92,7 +92,7 @@ export function ConfirmModal({
           {message}
         </div>
 
-        <div className="flex items-center justify-end space-x-3">
+        <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-3">
           <button
             type="button"
             onClick={onClose}
