@@ -15,6 +15,7 @@ import {
   EgressStatusResponse,
   BillingStatus,
   AdminBillingSummary,
+  BillingRecord,
   BillingRequisites,
   TelegramStatusResponse,
   TelegramSettings,
@@ -699,7 +700,23 @@ const realApi = {
     return {
       ...data,
       records: Array.isArray(data?.records) ? data.records : [],
+      node_costs: Array.isArray(data?.node_costs) ? data.node_costs : [],
     };
+  },
+
+  async reviewBillingPayment(id: number, action: 'confirm' | 'reject'): Promise<void> {
+    const res = await fetch(`${API_BASE}/admin/billing/payments/${id}/review`, { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ action }) });
+    await handleResponse(res);
+  },
+
+  async recordBillingPayment(userId: number, amount: number, note: string): Promise<BillingRecord> {
+    const res = await fetch(`${API_BASE}/admin/billing/payments`, { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ user_id: userId, amount, note }) });
+    return handleResponse<BillingRecord>(res);
+  },
+
+  async setBillingNodeCost(id: number, monthlyCost: number): Promise<void> {
+    const res = await fetch(`${API_BASE}/admin/billing/nodes/${id}/cost`, { method: 'PUT', headers: getAuthHeaders(), body: JSON.stringify({ monthly_cost: monthlyCost }) });
+    await handleResponse(res);
   },
 
   async getBillingRequisites(): Promise<BillingRequisites> {

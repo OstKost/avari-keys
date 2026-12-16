@@ -38,6 +38,7 @@ import {
   triggerNotificationHaptic,
 } from '../utils/telegram';
 import { TmaSwipeableKeyCards } from './TmaSwipeableKeyCards';
+import { BillingProgress } from './BillingProgress';
 import { DEVICE_NAME_TEMPLATES, KeyNameConflictError, MAX_KEY_NAME_LENGTH, keyNameSuggestions, normalizeKeyName } from '../utils/keyNames';
 
 type TmaUserTab = 'status' | 'keys' | 'billing';
@@ -75,6 +76,8 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
   const [billingStatus, setBillingStatus] = useState<BillingStatus | null>(null);
   const [requisites, setRequisites] = useState<BillingRequisites | null>(null);
   const [billingPaidSent, setBillingPaidSent] = useState(false);
+  const [billingAmount, setBillingAmount] = useState('');
+  const [billingError, setBillingError] = useState('');
 
   // Key creation modal
   const [showCreateKey, setShowCreateKey] = useState(false);
@@ -287,14 +290,16 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
   const handleNotifyPaid = async () => {
     triggerHaptic('heavy');
     try {
-      const amount = billingStatus?.recommended_amount || (keys.length ? keys.length * 150 : 150);
+      const amount = Number(billingAmount);
+      if (!billingAmount.trim() || !Number.isFinite(amount) || amount <= 0) throw new Error('Укажите сумму перевода');
+      setBillingError('');
       const updated = await api.payDues(amount, 'Оплата через Telegram Mini App');
       setBillingStatus(updated);
       setBillingPaidSent(true);
       triggerNotificationHaptic('success');
       setTimeout(() => setBillingPaidSent(false), 5000);
     } catch (e) {
-      console.error(e);
+      setBillingError(e instanceof Error ? e.message : 'Не удалось отправить заявку');
     }
   };
 
@@ -649,7 +654,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
                 <div className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/60">
                   <span className="text-slate-500 block text-[10px] truncate">Взнос</span>
                   <span className="text-slate-200 font-semibold text-xs truncate block">
-                    {billingStatus?.is_due ? 'Ожидается' : 'Оплачен'}
+                    {billingStatus?.status === 'pending' ? 'На проверке' : billingStatus?.is_due ? 'Ожидается' : 'Оплачен'}
                   </span>
                 </div>
               </div>
@@ -699,6 +704,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
         {/* TAB 3: BILLING */}
         {userTab === 'billing' && (
           <div className="space-y-3">
+            {billingStatus?.collection && <BillingProgress collection={billingStatus.collection} />}
             {/* Status overview */}
             <div className="bg-slate-900/80 border border-slate-800/90 rounded-2xl p-4">
               <div className="flex items-center justify-between mb-3">
@@ -710,7 +716,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
                       : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/30'
                   }`}
                 >
-                  {billingStatus?.is_due ? (
+                  {billingStatus?.status === 'pending' ? <>На проверке</> : billingStatus?.is_due ? (
                     <>
                       <Clock className="w-3 h-3" /> Требуется взнос
                     </>
@@ -730,7 +736,9 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
               </div>
 
               <div className="text-xs text-slate-300 mt-2 p-2.5 rounded-xl bg-slate-950/60 border border-slate-800/60 leading-relaxed">
-                {billingStatus?.is_due
+                {billingStatus?.status === 'pending'
+                  ? 'Заявка отправлена администратору. Напоминания приостановлены до решения.'
+                  : billingStatus?.is_due
                   ? 'Ожидается очередной кооперативный взнос для поддержания серверной инфраструктуры.'
                   : 'Все взносы оплачены. Спасибо за поддержку независимой сети Avari Keys! ✨'}
               </div>
@@ -766,6 +774,10 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
               </div>
             </div>
 
+            <label className="block text-xs text-slate-300">Сумма перевода, ₽
+              <input aria-label="Сумма перевода" type="number" min="0.01" step="0.01" value={billingAmount} onChange={(e) => setBillingAmount(e.target.value)} placeholder={String(billingStatus?.recommended_amount ?? 200)} className="mt-1 w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-white" />
+            </label>
+            {billingError && <p role="alert" className="text-xs text-rose-300">{billingError}</p>}
             {/* "I paid" Button */}
             <button
               onClick={handleNotifyPaid}
@@ -777,7 +789,7 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
               }`}
             >
               <CheckCircle2 className="w-4 h-4" />
-              <span>{billingPaidSent ? 'Уведомление отправлено!' : '✅ Я оплатил взнос'}</span>
+              <span>{billingPaidSent ? 'Заявка на проверке!' : '✅ Я оплатил взнос'}</span>
             </button>
           </div>
         )}

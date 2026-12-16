@@ -45,7 +45,7 @@ test('cascade status and long confirmation actions fit a narrow screen', async (
   await expect(bar.getByText(/S1/)).toBeVisible();
   const bounds = await bar.boundingBox();
   expect(bounds && bounds.x + bounds.width).toBeLessThanOrEqual(320);
-  await page.getByRole('button', { name: /S2.*Финляндия/ }).click();
+  await page.getByRole('button', { name: /S2.*Финляндия/ }).first().click();
   const confirm = page.getByRole('button', { name: 'Переключить сейчас' });
   await expect(confirm).toBeVisible();
   const confirmBounds = await confirm.boundingBox();
@@ -69,8 +69,8 @@ for (const viewport of [{ width: 320, height: 480 }, { width: 640, height: 320 }
     await page.goto('/billing');
     await page.getByRole('button', { name: 'Я оплатил взнос' }).click();
     const payment = page.locator('body > .modal-presence > .fixed').last();
-    await expect(payment.getByRole('heading', { name: 'Подтвердить оплату' })).toBeVisible();
-    const paymentAction = payment.getByRole('button', { name: /подтвердить/i });
+    await expect(payment.getByRole('heading', { name: 'Сообщить об оплате' })).toBeVisible();
+    const paymentAction = payment.getByRole('button', { name: /отправить заявку/i });
     await paymentAction.scrollIntoViewIfNeeded();
     await expect(paymentAction).toBeInViewport();
     await payment.getByRole('button', { name: 'Отмена' }).click();

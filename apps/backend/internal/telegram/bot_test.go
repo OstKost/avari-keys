@@ -295,7 +295,7 @@ func TestTelegramBotSecurityAndLinking(t *testing.T) {
 	// 8. Linked user sends /billing -> gets billing status
 	bot.ProcessMessage(ctx, validUserChatID, "king_aragorn", "Aragorn", "/billing")
 	lastText = getLastMessageText()
-	if !strings.Contains(lastText, "Статус взносов") {
+	if !strings.Contains(lastText, "Статус взносов") || !strings.Contains(lastText, "Общий сбор") {
 		t.Fatalf("expected billing info, got: %q", lastText)
 	}
 
@@ -676,7 +676,7 @@ func TestTelegramBotPaidDuesCallbackQuery(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 4. Test account owner clicks "Оплатил" -> payment recorded
+	// 4. The owner is directed to enter the amount in the app.
 	ownerCB := &telegram.TGCallbackQuery{
 		ID: "cb_owner_1",
 		From: telegram.TGUser{
@@ -694,23 +694,17 @@ func TestTelegramBotPaidDuesCallbackQuery(t *testing.T) {
 	}
 	bot.ProcessCallbackQuery(ctx, ownerCB)
 
-	// Verify payment recorded in storage
+	// The callback must not create or confirm a payment without an amount.
 	records, err := store.GetBillingRecords(ctx, user.ID)
-	if err != nil || len(records) == 0 {
-		t.Fatalf("expected billing record to be inserted, err: %v, count: %d", err, len(records))
+	if err != nil || len(records) != 0 {
+		t.Fatalf("unexpected billing records: %v, %v", records, err)
 	}
-
 	mu.Lock()
-	if len(answeredCallbacks) == 0 || !strings.Contains(answeredCallbacks[len(answeredCallbacks)-1]["text"].(string), "зафиксирована") {
-		mu.Unlock()
-		t.Fatalf("expected success callback answer for owner, got: %+v", answeredCallbacks)
+	defer mu.Unlock()
+	if len(answeredCallbacks) == 0 || !strings.Contains(answeredCallbacks[len(answeredCallbacks)-1]["text"].(string), "Укажите сумму") {
+		t.Fatalf("expected a prompt to enter the amount, got: %+v", answeredCallbacks)
 	}
 
-	if len(editedMessages) == 0 || !strings.Contains(editedMessages[len(editedMessages)-1]["text"].(string), "Взнос подтвержден") {
-		mu.Unlock()
-		t.Fatalf("expected reminder message to be edited with confirmation, got: %+v", editedMessages)
-	}
-	mu.Unlock()
 }
 
 func TestTelegramBotPasswordResetApprovalCallbackQuery(t *testing.T) {
@@ -870,3 +864,60 @@ func TestTelegramBotPasswordResetApprovalCallbackQuery(t *testing.T) {
 	mu.Unlock()
 }
 
+func TestBillingRemindersRespectPaidAndPendingPeriods(t *testing.T) {
+	var mu sync.Mutex
+	var chats []int64
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "sendMessage") {
+			var payload struct {
+				ChatID int64 `json:"chat_id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			mu.Lock()
+			chats = append(chats, payload.ChatID)
+			mu.Unlock()
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
+	}))
+	defer mock.Close()
+	store, cleanup := setupTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	makeUser := func(name string, id int64, due time.Time) int64 {
+		t.Helper()
+		u, err := store.CreateUser(ctx, name, "password123")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = store.SetUserActive(ctx, u.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err = store.SaveTelegramChat(ctx, models.TelegramChat{ChatID: id, UserID: &u.ID, AlertsEnabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = store.DB().Exec(`INSERT INTO billing_paid_until(user_id,paid_until) VALUES(?,?)`, u.ID, due); err != nil {
+			t.Fatal(err)
+		}
+		return u.ID
+	}
+	now := time.Now().UTC()
+	makeUser("due-user", 101, now.Add(-time.Hour))
+	makeUser("near-user", 102, now.Add(time.Hour))
+	pending := makeUser("pending-user", 103, now.Add(-time.Hour))
+	snoozed := makeUser("snoozed-user", 104, now.Add(-time.Hour))
+	if _, err := store.SubmitBillingPayment(ctx, pending, 100, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SnoozeBillingReminder(ctx, snoozed, 1); err != nil {
+		t.Fatal(err)
+	}
+	bot := telegram.NewBot(telegram.Config{APIURL: mock.URL, Token: "test-token", Storage: store})
+	if err := bot.BroadcastBillingReminders(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(chats) != 1 || chats[0] != 101 {
+		t.Fatalf("unexpected reminder recipients: %v", chats)
+	}
+}

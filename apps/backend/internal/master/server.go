@@ -354,6 +354,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/billing/pay", auth.RequireAuth(s.handlePayDues))
 	s.mux.HandleFunc("POST /api/v1/billing/snooze", auth.RequireAuth(s.handleSnoozeDues))
 	s.mux.HandleFunc("GET /api/v1/admin/billing", auth.RequireAdmin(s.handleAdminGetBilling))
+	s.mux.HandleFunc("POST /api/v1/admin/billing/payments", auth.RequireAdmin(s.handleAdminRecordBilling))
+	s.mux.HandleFunc("POST /api/v1/admin/billing/payments/{id}/review", auth.RequireAdmin(s.handleAdminReviewBilling))
+	s.mux.HandleFunc("PUT /api/v1/admin/billing/nodes/{id}/cost", auth.RequireAdmin(s.handleAdminBillingNodeCost))
 	s.mux.HandleFunc("PUT /api/v1/admin/billing/requisites", auth.RequireAdmin(s.handleAdminUpdateBillingRequisites))
 
 	// Telegram Bot Routes

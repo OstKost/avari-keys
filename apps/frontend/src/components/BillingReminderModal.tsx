@@ -6,7 +6,6 @@ interface BillingReminderModalProps {
   daysRemaining: number;
   recommendedAmount?: number;
   keyCount?: number;
-  onPay: (note?: string) => Promise<void>;
   onSnooze: (days?: number) => Promise<void>;
   onOpenBillingTab: () => void;
 }
@@ -15,21 +14,10 @@ export function BillingReminderModal({
   daysRemaining,
   recommendedAmount = 200,
   keyCount = 0,
-  onPay,
   onSnooze,
   onOpenBillingTab,
 }: BillingReminderModalProps) {
-  const [loadingPay, setLoadingPay] = useState(false);
   const [loadingSnooze, setLoadingSnooze] = useState(false);
-
-  const handlePay = async () => {
-    try {
-      setLoadingPay(true);
-      await onPay();
-    } finally {
-      setLoadingPay(false);
-    }
-  };
 
   const handleSnooze = async () => {
     try {
@@ -92,18 +80,18 @@ export function BillingReminderModal({
         {/* Actions: 2 Main Buttons */}
         <div className="space-y-3">
           <button
-            onClick={handlePay}
-            disabled={loadingPay || loadingSnooze}
+            onClick={onOpenBillingTab}
+            disabled={loadingSnooze}
             className="w-full flex items-center justify-center space-x-2.5 bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] hover:from-[#F0D48D] hover:to-[#D9B96E] text-[#06141B] font-bold text-sm uppercase tracking-wider font-mono py-3.5 px-6 rounded-xl shadow-lg shadow-[#D9B96E]/20 hover:shadow-[#D9B96E]/40 transition duration-200 disabled:opacity-50 cursor-pointer"
           >
             <CheckCircle2 className="w-5 h-5 text-[#06141B]" />
-            <span>{loadingPay ? 'Сохранение...' : 'Оплачено'}</span>
+            <span>Указать оплату</span>
           </button>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <button
               onClick={handleSnooze}
-              disabled={loadingPay || loadingSnooze}
+              disabled={loadingSnooze}
               className="flex items-center justify-center space-x-2 bg-[#102833] hover:bg-[#163544] text-[#D0D9DC] hover:text-[#F2F0E8] border border-[#1C3945] font-mono text-xs uppercase tracking-wider py-3 px-4 rounded-xl transition duration-200 disabled:opacity-50 cursor-pointer"
             >
               <Clock className="w-4 h-4 text-[#A8B4B7]" />
@@ -112,7 +100,7 @@ export function BillingReminderModal({
 
             <button
               onClick={onOpenBillingTab}
-              disabled={loadingPay || loadingSnooze}
+              disabled={loadingSnooze}
               className="flex items-center justify-center space-x-2 bg-[#0D222C] hover:bg-[#102833] text-[#D9B96E] hover:text-[#F0D48D] border border-[#D9B96E]/30 font-mono text-xs uppercase tracking-wider py-3 px-4 rounded-xl transition duration-200 disabled:opacity-50 cursor-pointer"
             >
               <CreditCard className="w-4 h-4" />

@@ -908,7 +908,7 @@ export default function App() {
             {activeTab === 'all-keys' && <AdminAllKeys />}
             {activeTab === 'logs' && <AdminAuditLogs />}
             {activeTab === 'settings' && <AdminSettings />}
-            {activeTab === 'billing' && <BillingPage currentUser={currentUser} />}
+            {activeTab === 'billing' && <BillingPage currentUser={currentUser} onStatusChange={setBillingStatus} />}
             {activeTab === 'profile' && <UserProfile user={currentUser} onUserUpdated={(u) => setCurrentUser(u)} />}
           </Suspense>
           </div>
@@ -938,12 +938,6 @@ export default function App() {
             daysRemaining={billingStatus.days_remaining}
             recommendedAmount={billingStatus.recommended_amount}
             keyCount={billingStatus.key_count}
-            onPay={async (note) => {
-              const updated = await api.payDues(0, note);
-              setBillingStatus(updated);
-              setDismissedReminder(true);
-              toast.success('Оплата взноса успешно зафиксирована!');
-            }}
             onSnooze={async (days) => {
               const updated = await api.snoozeReminder(days || 1);
               setBillingStatus(updated);
