@@ -58,18 +58,6 @@ type ClientResponse struct {
 	CreatedAt string `json:"created_at,omitempty"`
 }
 
-// TelegramProxyInfo represents public MTProxy information.
-type TelegramProxyInfo struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	CountryCode string `json:"country_code"`
-	Server      string `json:"server"`
-	Port        int    `json:"port"`
-	Secret      string `json:"secret"`
-	Link        string `json:"link"`
-	Status      string `json:"status"`
-}
-
 // ClientListItem represents an entry in the client list.
 type ClientListItem struct {
 	Name      string    `json:"name"`

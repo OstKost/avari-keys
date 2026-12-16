@@ -70,6 +70,9 @@ export function NetworkDashboard({ currentUser, onNavigateTab }: NetworkDashboar
     );
   }
 
+  const cascades = (stats.nodes || []).filter((node) => node.type === 'cascade');
+  const servers = (stats.nodes || []).filter((node) => node.type !== 'cascade');
+
   // Monthly traffic in TB (Scale 0 to 10 TB)
   const monthTB = stats.month_traffic_bytes / (1024 * 1024 * 1024 * 1024);
   const monthValue = Math.max(0, Math.round(monthTB * 100) / 100);
@@ -339,23 +342,54 @@ export function NetworkDashboard({ currentUser, onNavigateTab }: NetworkDashboar
         </div>
       </div>
 
+      {/* Cascade routes */}
+      <section className="w-full bg-[#0D222C]/90 border border-[#1C3945] rounded-3xl p-5 sm:p-6 lg:p-8 shadow-xl">
+        <h4 className="font-serif font-bold text-[#F2F0E8] text-base sm:text-lg mb-6">Каскады</h4>
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
+          {cascades.map((n) => (
+            <div key={n.id} className="bg-[#06141B]/80 border border-[#1C3945] rounded-2xl p-4 sm:p-5">
+              <div className="flex flex-wrap justify-between gap-2 mb-4">
+                <h5 className="font-serif font-bold text-[#F2F0E8]">{n.name}</h5>
+                <span className="text-xs text-[#A8B4B7]">Состояние маршрута: {n.online && !n.is_blocked ? 'не подтверждено' : 'вход недоступен'}</span>
+              </div>
+              <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                <div className="min-w-0 flex-1 rounded-xl bg-[#102833] border border-[#1C3945] p-3">
+                  <div className="text-xs text-[#718187] mb-1">Входной сервер</div>
+                  {currentUser.role === 'admin' && onNavigateTab ? (
+                    <button type="button" onClick={() => onNavigateTab('nodes', n.id)} className="text-left text-[#F2F0E8] hover:underline break-words">{n.name}</button>
+                  ) : <div className="text-[#F2F0E8] break-words">{n.name}</div>}
+                  <div className={`text-xs mt-1 ${n.online && !n.is_blocked ? 'text-emerald-400' : 'text-rose-400'}`}>{n.is_blocked ? 'Заблокирован' : n.online ? 'В сети' : 'Недоступен'}</div>
+                </div>
+                <ArrowRight aria-hidden="true" className="w-5 h-5 text-[#D9B96E] rotate-90 sm:rotate-0 self-center shrink-0" />
+                <div className="min-w-0 flex-1 rounded-xl bg-[#102833] border border-[#1C3945] p-3">
+                  <div className="text-xs text-[#718187] mb-1">Выходной сервер</div>
+                  <div className="text-[#F2F0E8] break-words">{n.active_egress || 'Выход не подтверждён'}</div>
+                  <div className="text-xs mt-1 text-[#A8B4B7]">Состояние неизвестно</div>
+                </div>
+              </div>
+            </div>
+          ))}
+          {cascades.length === 0 && <p className="text-[#718187] text-sm">Каскады не настроены.</p>}
+        </div>
+      </section>
+
       {/* SECTION 3: Nodes Cluster Overview - Full Width */}
       <div className="w-full bg-[#0D222C]/90 border border-[#1C3945] rounded-3xl p-5 sm:p-6 lg:p-8 shadow-xl">
         <div className="flex items-center justify-between mb-6">
           <div className="flex items-center space-x-2">
             <Server className="w-5 h-5 text-[#D9B96E]" />
             <h4 className="font-serif font-bold text-[#F2F0E8] text-base sm:text-lg">
-              Серверы AWG и Hysteria 2
+              Серверы
             </h4>
           </div>
 
           <span className="text-xs sm:text-sm font-mono text-[#A8B4B7] whitespace-nowrap shrink-0">
-            Онлайн {stats.online_nodes} из {stats.total_nodes}
+            Онлайн {servers.filter((node) => node.online).length} из {servers.length}
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 sm:gap-5">
-          {(stats.nodes || []).map((n) => (
+          {servers.map((n) => (
             <div
               key={n.id}
               className="bg-[#06141B]/80 border border-[#1C3945] hover:border-[#D9B96E]/40 rounded-2xl p-4 sm:p-5 flex flex-col justify-between transition group"
@@ -504,9 +538,9 @@ export function NetworkDashboard({ currentUser, onNavigateTab }: NetworkDashboar
             </div>
           ))}
 
-          {(stats.nodes || []).length === 0 && (
+          {servers.length === 0 && (
             <div className="col-span-full text-center py-8 text-[#718187] text-sm font-mono uppercase tracking-wider">
-              Узлы сети еще не настроены.
+              Серверы еще не настроены.
             </div>
           )}
         </div>

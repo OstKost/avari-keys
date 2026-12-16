@@ -119,18 +119,8 @@ export interface NodeDetailResponse extends AdminNode {
 
 export type ProtocolType = 'awg' | 'hysteria2' | 'mieru' | 'vless';
 
-export interface TelegramProxyInfo {
-  id: string;
-  name: string;
-  country_code: string;
-  server: string;
-  port: number;
-  secret: string;
-  link: string;
-  status: string;
-}
-
 export interface ClientConfigSummary {
+  last_handshake_epoch?: number;
   id: number;
   user_id: number;
   username?: string;

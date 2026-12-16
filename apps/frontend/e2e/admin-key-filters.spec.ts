@@ -1,0 +1,72 @@
+import { expect, test } from '@playwright/test';
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('avari_app_mode', 'admin'));
+  await page.goto('/admin/keys');
+  await expect(page.getByText('Сводный реестр и аудит VPN-ключей')).toBeVisible();
+});
+
+test('activity filters cover the whole registry and pagination reports matching rows', async ({ page }) => {
+  const rows = page.locator('tbody tr').filter({ has: page.getByRole('button', { name: 'Отозвать и удалить ключ' }) });
+  const pagination = page.getByText(/Стр\. \d+ из \d+/).locator('..');
+  const next = pagination.locator('button').last();
+  const previous = pagination.locator('button').first();
+  await expect(page.getByText('Показано 1–15 из 17 ключей')).toBeVisible();
+  await expect(rows).toHaveCount(15);
+  await next.click();
+  await expect(page.getByText('Показано 16–17 из 17 ключей')).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  await expect(next).toBeDisabled();
+  await previous.click();
+  await expect(page.getByText('Стр. 1 из 2')).toBeVisible();
+  await page.getByRole('button', { name: 'Никогда не подключались' }).click();
+  await expect(page.getByText('Показано 1–2 из 2 ключей')).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByText('google_pixel_8')).toBeVisible();
+  await expect(page.getByText('macbook_pro_14')).toBeVisible();
+  await page.getByRole('button', { name: /Спящие зомби/ }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(page.getByText('Показано 1–2 из 2 ключей')).toBeVisible();
+  await page.getByRole('button', { name: /Онлайн/ }).click();
+  await expect(rows).toHaveCount(5);
+  await expect(page.getByText('Показано 1–5 из 5 ключей')).toBeVisible();
+  await page.getByRole('button', { name: 'Активны за 7 дней' }).click();
+  await expect(rows).toHaveCount(15);
+  await expect(page.getByText('Показано 1–15 из 15 ключей')).toBeVisible();
+  await page.locator('select').filter({ has: page.locator('option[value="10"]') }).selectOption('10');
+  await expect(page.getByText('Показано 1–10 из 15 ключей')).toBeVisible();
+  await next.click();
+  await expect(page.getByText('Показано 11–15 из 15 ключей')).toBeVisible();
+  await expect(rows).toHaveCount(5);
+  await expect(next).toBeDisabled();
+  await previous.click();
+  await expect(page.getByText('Стр. 1 из 2')).toBeVisible();
+  await page.locator('select').filter({ has: page.locator('option[value="10"]') }).selectOption('25');
+  await expect(page.getByText('Показано 1–15 из 15 ключей')).toBeVisible();
+  await page.locator('select').filter({ has: page.locator('option[value="10"]') }).selectOption('50');
+  await expect(page.getByText('Показано 1–15 из 15 ключей')).toBeVisible();
+});
+
+test('search, server and page size combine and reset the page', async ({ page }) => {
+  const rows = page.locator('tbody tr').filter({ has: page.getByRole('button', { name: 'Отозвать и удалить ключ' }) });
+  const search = page.getByPlaceholder('Поиск по устройству, имени пира, логину пользователя...');
+  const server = page.locator('select').filter({ has: page.locator('option[value=""]') });
+  await page.locator('select').filter({ has: page.locator('option[value="10"]') }).selectOption('10');
+  await expect(page.getByText('Показано 1–10 из 17 ключей')).toBeVisible();
+  await page.getByText('Стр. 1 из 2').locator('..').locator('button').last().click();
+  await expect(page.getByText('Показано 11–17 из 17 ключей')).toBeVisible();
+  await search.fill('google_pixel');
+  await expect(page.getByText('Показано 1–1 из 1 ключей')).toBeVisible();
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('button', { name: 'Никогда не подключались' }).click();
+  await expect(rows).toHaveCount(1);
+  await server.selectOption('3');
+  await expect(page.getByText('По заданным фильтрам ключи не найдены.')).toBeVisible();
+  await server.selectOption('1');
+  await expect(page.getByText('google_pixel_8')).toBeVisible();
+  await search.fill('');
+  await expect(page.getByText('Показано 1–1 из 1 ключей')).toBeVisible();
+  await page.getByRole('button', { name: 'Все', exact: true }).click();
+  await expect(rows).toHaveCount(7);
+  await expect(page.getByText('Показано 1–7 из 7 ключей')).toBeVisible();
+});

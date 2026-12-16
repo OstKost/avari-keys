@@ -507,7 +507,15 @@ func (s *Server) handleAdminListAllKeys(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 
-	// Filter by search and node_id
+	// Filter all matching keys before pagination.
+	activity := r.URL.Query().Get("activity")
+	switch activity {
+	case "", "all", "online", "active_week", "zombies", "never":
+	default:
+		s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Invalid activity filter"})
+		return
+	}
+	now := time.Now().Unix()
 	search := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("search")))
 	nodeIDStr := strings.TrimSpace(r.URL.Query().Get("node_id"))
 	var filterNodeID int64
@@ -517,6 +525,9 @@ func (s *Server) handleAdminListAllKeys(w http.ResponseWriter, r *http.Request) 
 
 	var filtered []models.ClientConfig
 	for _, k := range keys {
+		if !matchesKeyActivity(k.LastHandshakeEpoch, activity, now) {
+			continue
+		}
 		if filterNodeID > 0 && k.NodeID != filterNodeID {
 			continue
 		}
@@ -576,4 +587,20 @@ func (s *Server) handleAdminListAllKeys(w http.ResponseWriter, r *http.Request) 
 		Limit:      limit,
 		TotalPages: totalPages,
 	})
+}
+
+// matchesKeyActivity uses the persisted handshake timestamp, independent of display text.
+func matchesKeyActivity(epoch int64, activity string, now int64) bool {
+	switch activity {
+	case "online":
+		return epoch > 0 && epoch > now-15*60
+	case "active_week":
+		return epoch > 0 && epoch >= now-7*24*60*60
+	case "zombies":
+		return epoch <= 0 || epoch < now-30*24*60*60
+	case "never":
+		return epoch <= 0
+	default:
+		return true
+	}
 }

@@ -110,7 +110,7 @@ test('Telegram key creation works in landscape', async ({ page }) => {
   await page.getByRole('button', { name: 'Отмена', exact: true }).click();
 });
 
-test('admin and proxy dialogs keep actions reachable in landscape', async ({ page }) => {
+test('admin dialogs keep actions reachable in landscape', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 320 });
   await page.goto('/admin/nodes');
   await page.getByRole('button', { name: 'Добавить Сервер', exact: true }).click();
@@ -127,13 +127,6 @@ test('admin and proxy dialogs keep actions reachable in landscape', async ({ pag
   await expect(save).toBeInViewport();
   await modal.getByRole('button', { name: 'Отмена' }).click();
 
-  await page.goto('/keys');
-  await page.getByRole('button', { name: 'Telegram Прокси' }).click();
-  modal = page.locator('body > .modal-presence > .fixed').last();
-  const open = modal.getByRole('button', { name: 'Открыть в Telegram' });
-  await open.scrollIntoViewIfNeeded();
-  await expect(open).toBeInViewport();
-  await modal.getByTitle('Закрыть').click();
 });
 
 test('Telegram mock roles fit the landscape viewport', async ({ page }) => {

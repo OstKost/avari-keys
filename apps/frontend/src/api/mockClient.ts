@@ -24,7 +24,6 @@ import {
   NewsItem,
   CreateNewsPayload,
   UpdateNewsPayload,
-  TelegramProxyInfo,
   ProtocolType,
   TelegramMiniAppAuthResponse,
   UpdateMode,
@@ -378,6 +377,7 @@ function mockNodeAPIStatus(node: AdminNode): NonNullable<AdminNode['api_status']
 let mockKeys: (ClientConfigDetail & {
   user_id: number;
   last_handshake?: string;
+  last_handshake_epoch?: number;
   total_traffic_bytes?: number;
   month_traffic_bytes?: number;
   total_traffic_formatted?: string;
@@ -392,6 +392,7 @@ let mockKeys: (ClientConfigDetail & {
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '3 минуты назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 180,
     total_traffic_bytes: 1520435200,
     month_traffic_bytes: 1520435200,
     total_traffic_formatted: '1.42 GB',
@@ -427,6 +428,7 @@ PersistentKeepalive = 25`,
     node_type: 'direct',
     protocol: 'hysteria2',
     last_handshake: '42 минуты назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 2520,
     total_traffic_bytes: 471859200,
     month_traffic_bytes: 471859200,
     total_traffic_formatted: '450.00 MB',
@@ -452,6 +454,7 @@ fastOpen: true`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '2 часа назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 7200,
     total_traffic_bytes: 93323264,
     month_traffic_bytes: 93323264,
     total_traffic_formatted: '89.00 MB',
@@ -486,6 +489,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S2 (Франкфурт)',
     node_type: 'cascade',
     last_handshake: '15 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 900,
     total_traffic_bytes: 754974720,
     month_traffic_bytes: 754974720,
     total_traffic_formatted: '720.00 MB',
@@ -520,6 +524,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '10 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 600,
     total_traffic_bytes: 3221225472,
     month_traffic_bytes: 1073741824,
     total_traffic_formatted: '3.00 GB',
@@ -537,6 +542,7 @@ PersistentKeepalive = 25`,
     node_name: 'Прямой туннель S2 (Франкфурт)',
     node_type: 'direct',
     last_handshake: '1 час назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 3600,
     total_traffic_bytes: 5368709120,
     month_traffic_bytes: 2147483648,
     total_traffic_formatted: '5.00 GB',
@@ -554,6 +560,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S2 (Франкфурт)',
     node_type: 'cascade',
     last_handshake: '4 часа назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 14400,
     total_traffic_bytes: 419430400,
     month_traffic_bytes: 419430400,
     total_traffic_formatted: '400.00 MB',
@@ -571,6 +578,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: 'Вчера',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 86400,
     total_traffic_bytes: 891289600,
     month_traffic_bytes: 891289600,
     total_traffic_formatted: '850.00 MB',
@@ -605,6 +613,7 @@ PersistentKeepalive = 25`,
     node_name: 'Прямой туннель S2 (Франкфурт)',
     node_type: 'direct',
     last_handshake: '3 дня назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 259200,
     total_traffic_bytes: 209715200,
     month_traffic_bytes: 209715200,
     total_traffic_formatted: '200.00 MB',
@@ -622,6 +631,7 @@ PersistentKeepalive = 25`,
     node_name: 'Прямой туннель S2 (Франкфурт)',
     node_type: 'direct',
     last_handshake: '18 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 1080,
     total_traffic_bytes: 12884901888,
     month_traffic_bytes: 4294967296,
     total_traffic_formatted: '12.00 GB',
@@ -639,6 +649,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '5 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 300,
     total_traffic_bytes: 26843545600,
     month_traffic_bytes: 8589934592,
     total_traffic_formatted: '25.00 GB',
@@ -656,6 +667,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S2 (Франкфурт)',
     node_type: 'cascade',
     last_handshake: '6 часов назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 21600,
     total_traffic_bytes: 1610612736,
     month_traffic_bytes: 1610612736,
     total_traffic_formatted: '1.50 GB',
@@ -673,6 +685,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '1 минуту назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 60,
     total_traffic_bytes: 53687091200,
     month_traffic_bytes: 18253611008,
     total_traffic_formatted: '50.00 GB',
@@ -707,6 +720,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S2 (Франкфурт)',
     node_type: 'cascade',
     last_handshake: '35 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 2100,
     total_traffic_bytes: 1258291200,
     month_traffic_bytes: 1258291200,
     total_traffic_formatted: '1.17 GB',
@@ -725,6 +739,7 @@ PersistentKeepalive = 25`,
     node_type: 'direct',
     protocol: 'mieru',
     last_handshake: '5 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 300,
     total_traffic_bytes: 314572800,
     month_traffic_bytes: 314572800,
     total_traffic_formatted: '300.00 MB',
@@ -885,21 +900,6 @@ export const mockApi = {
           created_at: k.created_at,
         };
       });
-  },
-
-  async getTelegramProxies(): Promise<TelegramProxyInfo[]> {
-    return [
-      {
-        id: 's2-fin',
-        name: 'Финляндия (FIN)',
-        country_code: 'FIN',
-        server: 's2.example.net',
-        port: 8443,
-        secret: 'demo_proxy_secret',
-        link: 'tg://proxy?server=s2.example.net&port=8443&secret=demo_proxy_secret',
-        status: 'online',
-      },
-    ];
   },
 
   async createKey(nodeId: number, deviceName: string, psk?: boolean, protocol?: ProtocolType, routeBlockedResources = false): Promise<ClientConfigDetail> {
@@ -1609,6 +1609,7 @@ bandwidth:
   async getAdminKeys(params?: {
     search?: string;
     nodeId?: number;
+    activity?: 'all' | 'online' | 'active_week' | 'zombies' | 'never';
     page?: number;
     limit?: number;
   }): Promise<PaginatedKeysResponse> {
@@ -1629,6 +1630,20 @@ bandwidth:
           (k.node_name && k.node_name.toLowerCase().includes(q)) ||
           userName.includes(q)
         );
+      });
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    if (params?.activity && params.activity !== 'all') {
+      filtered = filtered.filter((k) => {
+        const epoch = k.last_handshake_epoch || 0;
+        switch (params.activity) {
+          case 'online': return epoch > 0 && epoch > now - 15 * 60;
+          case 'active_week': return epoch > 0 && epoch >= now - 7 * 86400;
+          case 'zombies': return epoch <= 0 || epoch < now - 30 * 86400;
+          case 'never': return epoch <= 0;
+          default: return true;
+        }
       });
     }
 
@@ -1654,7 +1669,8 @@ bandwidth:
         node_type: k.node_type,
         node_country_code: mockNodes.find((n) => n.id === k.node_id)?.country_code,
         protocol: k.protocol || 'awg',
-        last_handshake: k.last_handshake || '5 минут назад',
+        last_handshake: k.last_handshake || 'Не подключался',
+        last_handshake_epoch: k.last_handshake_epoch,
         total_traffic_bytes: k.total_traffic_bytes || 524288000,
         month_traffic_bytes: k.month_traffic_bytes || 524288000,
         total_traffic_formatted: k.total_traffic_formatted || '500.00 MB',
