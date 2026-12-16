@@ -2,6 +2,7 @@
 
 ## 📋 Kanban Board
 
+- Done — [TASK-131](./tasks/TASK-131-community-billing.md)
 - Done — [TASK-127](./tasks/TASK-127-mobile-interface-audit.md)
 - Done — [TASK-126](./tasks/TASK-126-node-telegram-recipients.md)
 

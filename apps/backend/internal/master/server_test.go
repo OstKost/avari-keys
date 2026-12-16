@@ -961,8 +961,8 @@ func TestBillingEndpoints(t *testing.T) {
 	}
 	var adminSummary models.AdminBillingSummaryResponse
 	_ = json.NewDecoder(rec.Body).Decode(&adminSummary)
-	if adminSummary.TotalPayments < 1 {
-		t.Fatalf("expected at least 1 payment record, got %d", adminSummary.TotalPayments)
+	if adminSummary.TotalPayments != 0 || len(adminSummary.Records) != 1 || adminSummary.Records[0].Status != "pending" {
+		t.Fatalf("expected one pending record, got %+v", adminSummary)
 	}
 
 	// 8. Test Billing Requisites GET & PUT

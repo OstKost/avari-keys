@@ -20,12 +20,14 @@ import { api } from '../api/client';
 import { useToast } from '../context/ToastContext';
 import { Loader } from './Loader';
 import { Tooltip } from './Tooltip';
+import { BillingProgress } from './BillingProgress';
 
 interface BillingPageProps {
   currentUser: User;
+  onStatusChange: (status: BillingStatus) => void;
 }
 
-export function BillingPage({ currentUser }: BillingPageProps) {
+export function BillingPage({ currentUser, onStatusChange }: BillingPageProps) {
   const { toast } = useToast();
   const [billingStatus, setBillingStatus] = useState<BillingStatus | null>(null);
   const [adminSummary, setAdminSummary] = useState<AdminBillingSummary | null>(null);
@@ -47,16 +49,24 @@ export function BillingPage({ currentUser }: BillingPageProps) {
 
   // Admin filter
   const [searchFilter, setSearchFilter] = useState('');
+  const [users, setUsers] = useState<User[]>([]);
+  const [adminUserId, setAdminUserId] = useState('');
+  const [adminAmount, setAdminAmount] = useState('');
+  const [adminNote, setAdminNote] = useState('');
+  const [costDrafts, setCostDrafts] = useState<Record<number, string>>({});
 
   const loadData = async (silent = false) => {
     try {
       if (!silent) setLoading(true);
-      const [status, adminData, reqsData] = await Promise.all([
+      const [status, adminData, reqsData, usersData] = await Promise.all([
         api.getBillingStatus(),
         currentUser.role === 'admin' ? api.getAdminBilling() : Promise.resolve(null),
         api.getBillingRequisites().catch(() => null),
+        currentUser.role === 'admin' ? api.getAdminUsers() : Promise.resolve([]),
       ]);
       setBillingStatus(status);
+      onStatusChange(status);
+      setUsers(usersData);
       if (adminData) {
         setAdminSummary(adminData);
       }
@@ -98,10 +108,11 @@ export function BillingPage({ currentUser }: BillingPageProps) {
       const parsedAmount = payAmount ? parseFloat(payAmount) : 0;
       const updated = await api.payDues(parsedAmount, payNote);
       setBillingStatus(updated);
+      onStatusChange(updated);
       setShowPayModal(false);
       setPayAmount('');
       setPayNote('');
-      toast.success('Оплата взноса успешно зафиксирована!');
+      toast.success('Заявка отправлена администратору на проверку');
       loadData(true);
     } catch (err: any) {
       toast.error(err.message || 'Ошибка сохранения оплаты');
@@ -110,11 +121,45 @@ export function BillingPage({ currentUser }: BillingPageProps) {
     }
   };
 
+  const handleReview = async (id: number, action: 'confirm' | 'reject') => {
+    try {
+      setActionLoading(true);
+      await api.reviewBillingPayment(id, action);
+      toast.success(action === 'confirm' ? 'Платёж подтверждён' : 'Заявка отклонена');
+      await loadData(true);
+    } catch (err: any) { toast.error(err.message || 'Ошибка обработки заявки'); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleAdminPayment = async () => {
+    try {
+      setActionLoading(true);
+      if (!adminUserId || !adminAmount) throw new Error('Выберите пользователя и укажите сумму');
+      await api.recordBillingPayment(Number(adminUserId), Number(adminAmount), adminNote);
+      setAdminAmount(''); setAdminNote('');
+      toast.success('Платёж добавлен'); await loadData(true);
+    } catch (err: any) { toast.error(err.message || 'Ошибка добавления платежа'); }
+    finally { setActionLoading(false); }
+  };
+
+  const handleCost = async (id: number, current: number) => {
+    try {
+      setActionLoading(true);
+      const draft = costDrafts[id] ?? String(current);
+      if (!draft.trim()) throw new Error('Укажите стоимость');
+      await api.setBillingNodeCost(id, Number(draft));
+      setCostDrafts((prev) => { const next = { ...prev }; delete next[id]; return next; });
+      toast.success('Стоимость сохранена'); await loadData(true);
+    } catch (err: any) { toast.error(err.message || 'Ошибка сохранения стоимости'); }
+    finally { setActionLoading(false); }
+  };
+
   const handleSnooze = async () => {
     try {
       setActionLoading(true);
       const updated = await api.snoozeReminder(1);
       setBillingStatus(updated);
+      onStatusChange(updated);
       toast.info('Напоминание о взносе отложено на завтра');
     } catch (err: any) {
       toast.error(err.message || 'Ошибка откладывания');
@@ -219,6 +264,8 @@ export function BillingPage({ currentUser }: BillingPageProps) {
         </div>
       </div>
 
+      {billingStatus?.collection && <BillingProgress collection={billingStatus.collection} />}
+
       {viewMode === 'user' && (
         <>
           {/* Status & Overview Cards */}
@@ -234,6 +281,8 @@ export function BillingPage({ currentUser }: BillingPageProps) {
                     <AlertTriangle className="w-3.5 h-3.5 mr-1" />
                     Требуется оплата
                   </span>
+                ) : billingStatus?.status === 'pending' ? (
+                  <span className="px-2.5 py-1 rounded-full text-xs bg-amber-950/80 text-amber-300 border border-amber-600/40">На проверке</span>
                 ) : billingStatus?.status === 'snoozed' ? (
                   <span className="flex items-center space-x-1 px-2.5 py-1 rounded-full text-xs font-mono font-bold bg-amber-950/80 text-amber-300 border border-amber-600/40">
                     <Clock className="w-3.5 h-3.5 mr-1" />
@@ -278,7 +327,7 @@ export function BillingPage({ currentUser }: BillingPageProps) {
                   {lastPaidDate}
                 </div>
                 <p className="text-xs font-mono text-[#A8B4B7] mt-1">
-                  Всего подтверждений: <span className="text-[#F0D48D] font-bold">{(billingStatus?.history || []).length}</span>
+                  Всего подтверждений: <span className="text-[#F0D48D] font-bold">{(billingStatus?.history || []).filter((r) => r.status === 'confirmed').length}</span>
                 </p>
               </div>
 
@@ -301,7 +350,7 @@ export function BillingPage({ currentUser }: BillingPageProps) {
                   Внесли взнос?
                 </h3>
                 <p className="text-xs text-[#A8B4B7] mt-1 font-sans">
-                  Нажмите кнопку ниже, чтобы зафиксировать оплату в журнале и продлить период доступа на 30 дней.
+                  Укажите сумму перевода. Администратор проверит заявку и подтвердит взнос.
                 </p>
               </div>
 
@@ -473,7 +522,8 @@ export function BillingPage({ currentUser }: BillingPageProps) {
                     <tr>
                       <th className="py-3.5 px-4">ID</th>
                       <th className="py-3.5 px-4">Дата и время</th>
-                      <th className="py-3.5 px-4">Расчетный период</th>
+                      <th className="py-3.5 px-4">Месяц заявки</th>
+                      <th className="py-3.5 px-4">Сумма</th>
                       <th className="py-3.5 px-4">Статус</th>
                       <th className="py-3.5 px-4">Примечание</th>
                     </tr>
@@ -496,14 +546,15 @@ export function BillingPage({ currentUser }: BillingPageProps) {
                         <td className="py-3.5 px-4 font-mono text-xs text-[#D9B96E] font-semibold">
                           {rec.period_month}
                         </td>
+                        <td className="py-3.5 px-4">{rec.amount.toLocaleString('ru-RU')} ₽</td>
                         <td className="py-3.5 px-4">
-                          <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-emerald-950/80 text-emerald-300 border border-emerald-600/40">
+                          <span className={`inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border ${rec.status === 'confirmed' ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600/40' : rec.status === 'pending' ? 'bg-amber-950/80 text-amber-300 border-amber-600/40' : 'bg-rose-950/80 text-rose-300 border-rose-600/40'}`} >
                             <CheckCircle2 className="w-3 h-3 mr-1" />
-                            Подтверждено
+                            {rec.status === 'confirmed' ? 'Подтверждено' : rec.status === 'pending' ? 'На проверке' : 'Отклонено'}
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-xs text-[#D0D9DC] font-sans">
-                          {rec.note || 'Регулярный кооперативный взнос (30 дней)'}
+                          {rec.note || '—'}
                         </td>
                       </tr>
                     ))}
@@ -518,6 +569,29 @@ export function BillingPage({ currentUser }: BillingPageProps) {
       {/* Admin Mode View */}
       {viewMode === 'admin' && currentUser.role === 'admin' && (
         <div className="space-y-6">
+          <section className="bg-[#0D222C] border border-[#1C3945] rounded-2xl p-5 space-y-4">
+            <div><h3 className="font-serif text-lg font-bold text-[#F2F0E8]">Стоимость серверов</h3>
+              <p className="text-xs text-[#A8B4B7]">Общая месячная цель — сумма стоимостей всех серверов плюс 50%.</p></div>
+            {(adminSummary?.node_costs || []).map((node) => <div key={node.id} className="flex flex-wrap items-center gap-2">
+              <label htmlFor={`node-cost-${node.id}`} className="text-sm text-[#F2F0E8] flex-1 min-w-48">{node.name}</label>
+              <input id={`node-cost-${node.id}`} type="number" min="0" step="0.01" value={costDrafts[node.id] ?? String(node.monthly_cost)} onChange={(e) => setCostDrafts((prev) => ({ ...prev, [node.id]: e.target.value }))} className="w-32 px-3 py-2 bg-[#06141B] border border-[#1C3945] rounded-xl text-sm text-white" />
+              <span className="text-xs text-[#A8B4B7]">₽ / месяц</span>
+              <button disabled={actionLoading} onClick={() => handleCost(node.id, node.monthly_cost)} className="text-sm text-[#F0D48D] underline">Сохранить</button>
+            </div>)}
+            {!adminSummary?.node_costs?.length && <p className="text-sm text-[#A8B4B7]">Серверов пока нет</p>}
+          </section>
+          <section className="bg-[#0D222C] border border-[#1C3945] rounded-2xl p-5 space-y-3">
+            <h3 className="font-serif text-lg font-bold text-[#F2F0E8]">Добавить платёж пользователя</h3>
+            <div className="flex flex-wrap gap-3">
+              <select aria-label="Пользователь" value={adminUserId} onChange={(e) => setAdminUserId(e.target.value)} className="px-3 py-2 bg-[#06141B] border border-[#1C3945] rounded-xl text-sm text-white">
+                <option value="">Выберите пользователя</option>{users.map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
+              </select>
+              <input aria-label="Сумма платежа" type="number" min="0.01" step="0.01" placeholder="Сумма, ₽" value={adminAmount} onChange={(e) => setAdminAmount(e.target.value)} className="w-36 px-3 py-2 bg-[#06141B] border border-[#1C3945] rounded-xl text-sm text-white" />
+              <input aria-label="Комментарий к платежу" placeholder="Комментарий" value={adminNote} onChange={(e) => setAdminNote(e.target.value)} className="flex-1 min-w-40 px-3 py-2 bg-[#06141B] border border-[#1C3945] rounded-xl text-sm text-white" />
+              <button disabled={actionLoading} onClick={handleAdminPayment} className="px-4 py-2 rounded-xl bg-[#D9B96E] text-[#06141B] font-semibold text-sm">Добавить платёж</button>
+            </div>
+          </section>
+
           {/* Admin Stats Cards */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
             <div className="bg-[#0D222C] border border-[#1C3945] rounded-2xl p-5">
@@ -582,7 +656,8 @@ export function BillingPage({ currentUser }: BillingPageProps) {
                       <th className="py-3.5 px-4">ID</th>
                       <th className="py-3.5 px-4">Хранитель</th>
                       <th className="py-3.5 px-4">Дата и время</th>
-                      <th className="py-3.5 px-4">Период</th>
+                      <th className="py-3.5 px-4">Месяц заявки</th>
+                      <th className="py-3.5 px-4">Сумма</th>
                       <th className="py-3.5 px-4">Статус</th>
                       <th className="py-3.5 px-4">Примечание</th>
                     </tr>
@@ -608,14 +683,19 @@ export function BillingPage({ currentUser }: BillingPageProps) {
                         <td className="py-3.5 px-4 font-mono text-xs text-[#D9B96E]">
                           {rec.period_month}
                         </td>
+                        <td className="py-3.5 px-4">{rec.amount.toLocaleString('ru-RU')} ₽</td>
                         <td className="py-3.5 px-4">
-                          <span className="inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium bg-emerald-950/80 text-emerald-300 border border-emerald-600/40">
+                          <span className={`inline-flex items-center space-x-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-medium border ${rec.status === 'confirmed' ? 'bg-emerald-950/80 text-emerald-300 border-emerald-600/40' : rec.status === 'pending' ? 'bg-amber-950/80 text-amber-300 border-amber-600/40' : 'bg-rose-950/80 text-rose-300 border-rose-600/40'}`} >
                             <CheckCircle2 className="w-3 h-3 mr-1" />
-                            Подтверждено
+                            {rec.status === 'confirmed' ? 'Подтверждено' : rec.status === 'pending' ? 'На проверке' : 'Отклонено'}
                           </span>
                         </td>
                         <td className="py-3.5 px-4 text-xs text-[#D0D9DC] font-sans">
                           {rec.note || '—'}
+                          {rec.status === 'pending' && <div className="flex gap-2 mt-2">
+                            <button disabled={actionLoading} onClick={() => handleReview(rec.id, 'confirm')} className="text-emerald-300 underline">Подтвердить</button>
+                            <button disabled={actionLoading} onClick={() => handleReview(rec.id, 'reject')} className="text-rose-300 underline">Отклонить</button>
+                          </div>}
                         </td>
                       </tr>
                     ))}
@@ -637,10 +717,10 @@ export function BillingPage({ currentUser }: BillingPageProps) {
               </div>
               <div>
                 <h3 className="font-serif text-xl font-bold text-[#F2F0E8]">
-                  Подтвердить оплату
+                  Сообщить об оплате
                 </h3>
                 <p className="text-xs font-mono text-[#A8B4B7]">
-                  Фиксация внесения взноса на 30 дней
+                  Администратор проверит сумму перевода
                 </p>
               </div>
             </div>
@@ -666,8 +746,8 @@ export function BillingPage({ currentUser }: BillingPageProps) {
             <div className="space-y-4 mb-6">
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-xs font-mono uppercase text-[#A8B4B7]">
-                    Сумма (необязательно, ₽)
+                  <label htmlFor="billing-payment-amount" className="text-xs font-mono uppercase text-[#A8B4B7]">
+                    Сумма перевода (₽)
                   </label>
                   {billingStatus?.recommended_amount && (
                     <span className="text-[11px] font-mono text-[#D9B96E]">
@@ -676,7 +756,7 @@ export function BillingPage({ currentUser }: BillingPageProps) {
                   )}
                 </div>
                 <input
-                  type="number"
+                  id="billing-payment-amount" type="number" min="0.01" step="0.01"
                   placeholder={billingStatus?.recommended_amount ? String(billingStatus.recommended_amount) : '200'}
                   value={payAmount}
                   onChange={(e) => setPayAmount(e.target.value)}
@@ -713,7 +793,7 @@ export function BillingPage({ currentUser }: BillingPageProps) {
                 disabled={actionLoading}
                 className="flex items-center justify-center space-x-2 bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] hover:from-[#F0D48D] hover:to-[#D9B96E] text-[#06141B] font-bold text-xs uppercase tracking-wider font-mono py-3 px-4 rounded-xl shadow-lg shadow-[#D9B96E]/20 transition cursor-pointer"
               >
-                <span>{actionLoading ? 'Сохранение...' : isRecentPayment ? 'Все равно подтвердить' : 'Подтвердить'}</span>
+                <span>{actionLoading ? 'Сохранение...' : 'Отправить заявку'}</span>
               </button>
             </div>
           </div>

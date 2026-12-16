@@ -58,15 +58,18 @@ func NewSQLiteStorage(dbPath string) (*Storage, error) {
 		PRAGMA foreign_keys=ON;
 		PRAGMA busy_timeout=5000;
 	`); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to set sqlite pragmas: %w", err)
 	}
 
 	s := &Storage{db: db}
 	if err := s.migrate(); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to run migrations: %w", err)
 	}
 
 	if err := s.ensureAdminUser(); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("failed to ensure admin user: %w", err)
 	}
 
@@ -446,6 +449,9 @@ CREATE TABLE IF NOT EXISTS torrent_blocklist (
 	// Always ensure column integrity for legacy compatibility
 	if err := ensureColumns(s.db); err != nil {
 		return err
+	}
+	if err := s.migrateCommunityBilling(); err != nil {
+		return fmt.Errorf("community billing migration: %w", err)
 	}
 
 	return nil
@@ -1834,57 +1840,6 @@ func (s *Storage) RunRetention(ctx context.Context, auditDays, telemetryDays int
 
 // Billing Methods
 
-// RecordPayment records that a user has paid their cooperative dues.
-func (s *Storage) RecordPayment(ctx context.Context, userID int64, username string, amount float64, note string) (*models.BillingRecord, error) {
-	if username == "" {
-		u, err := s.GetUserByID(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("failed to get user for billing: %w", err)
-		}
-		username = u.Username
-	}
-
-	periodMonth := time.Now().Format("2006-01")
-	status := "confirmed"
-
-	res, err := s.db.ExecContext(ctx, `
-		INSERT INTO billing_records (user_id, username, amount, currency, period_month, status, note)
-		VALUES (?, ?, ?, 'RUB', ?, ?, ?)
-	`, userID, username, amount, periodMonth, status, strings.TrimSpace(note))
-	if err != nil {
-		return nil, fmt.Errorf("failed to insert billing record: %w", err)
-	}
-
-	// Reset snooze timer upon payment
-	_, _ = s.db.ExecContext(ctx, `UPDATE users SET billing_snoozed_until = NULL WHERE id = ?`, userID)
-
-	id, err := res.LastInsertId()
-	if err != nil {
-		return nil, err
-	}
-
-	var rec models.BillingRecord
-	err = s.db.QueryRowContext(ctx, `
-		SELECT id, user_id, username, amount, currency, period_month, status, note, created_at
-		FROM billing_records WHERE id = ?
-	`, id).Scan(
-		&rec.ID,
-		&rec.UserID,
-		&rec.Username,
-		&rec.Amount,
-		&rec.Currency,
-		&rec.PeriodMonth,
-		&rec.Status,
-		&rec.Note,
-		&rec.CreatedAt,
-	)
-	if err != nil {
-		return nil, fmt.Errorf("failed to scan inserted billing record: %w", err)
-	}
-
-	return &rec, nil
-}
-
 // SnoozeBillingReminder postpones the 30-day dues reminder for a given number of days.
 func (s *Storage) SnoozeBillingReminder(ctx context.Context, userID int64, days int) error {
 	if days <= 0 {
@@ -1928,6 +1883,9 @@ func (s *Storage) GetBillingRecords(ctx context.Context, userID int64) ([]models
 		}
 		records = append(records, r)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 
 	if records == nil {
 		records = []models.BillingRecord{}
@@ -1940,11 +1898,13 @@ func (s *Storage) GetBillingRecords(ctx context.Context, userID int64) ([]models
 func (s *Storage) GetBillingStatus(ctx context.Context, userID int64) (*models.BillingStatusResponse, error) {
 	var userCreatedAt time.Time
 	var rawSnoozed sql.NullTime
+	var paidUntil sql.NullTime
 	var isProInt int
 
 	err := s.db.QueryRowContext(ctx, `
-		SELECT created_at, billing_snoozed_until, is_pro FROM users WHERE id = ?
-	`, userID).Scan(&userCreatedAt, &rawSnoozed, &isProInt)
+		SELECT u.created_at, u.billing_snoozed_until, u.is_pro, p.paid_until
+		FROM users u LEFT JOIN billing_paid_until p ON p.user_id=u.id WHERE u.id = ?
+	`, userID).Scan(&userCreatedAt, &rawSnoozed, &isProInt, &paidUntil)
 	if err != nil {
 		return nil, fmt.Errorf("user not found: %w", err)
 	}
@@ -1959,12 +1919,19 @@ func (s *Storage) GetBillingStatus(ctx context.Context, userID int64) (*models.B
 	var lastPaidAt *time.Time
 	var nextDueAt time.Time
 
-	if len(history) > 0 {
-		t := history[0].CreatedAt
-		lastPaidAt = &t
-		nextDueAt = t.Add(30 * 24 * time.Hour)
-	} else {
-		nextDueAt = userCreatedAt.Add(30 * 24 * time.Hour)
+	nextDueAt = userCreatedAt.Add(30 * 24 * time.Hour)
+	if paidUntil.Valid {
+		nextDueAt = paidUntil.Time
+	}
+	hasPending := false
+	for _, record := range history {
+		if record.Status == "pending" {
+			hasPending = true
+		}
+		if record.Status == "confirmed" && lastPaidAt == nil {
+			t := record.CreatedAt
+			lastPaidAt = &t
+		}
 	}
 
 	daysRemaining := int(math.Ceil(time.Until(nextDueAt).Hours() / 24.0))
@@ -1990,23 +1957,22 @@ func (s *Storage) GetBillingStatus(ctx context.Context, userID int64) (*models.B
 		isDue = false
 		status = "paid"
 	}
-
-	var keyCount int
-	_ = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM client_configs WHERE user_id = ?`, userID).Scan(&keyCount)
-
-	var recommendedAmount float64
-	if isPro {
-		recommendedAmount = 300.0
-		if keyCount > 3 {
-			recommendedAmount = 300.0 + float64(keyCount-3)*50.0
-		}
-	} else {
-		recommendedAmount = 200.0
-		if keyCount > 3 {
-			recommendedAmount = 200.0 + float64(keyCount-3)*30.0
-		}
+	if hasPending {
+		isDue = false
+		status = "pending"
 	}
 
+	var keyCount int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM client_configs WHERE user_id = ?`, userID).Scan(&keyCount); err != nil {
+		return nil, err
+	}
+
+	recommendedAmount := float64(billingRecommendedCents(isPro, keyCount)) / 100
+
+	collection, err := s.GetBillingCollection(ctx, now)
+	if err != nil {
+		return nil, err
+	}
 	return &models.BillingStatusResponse{
 		IsDue:             isDue,
 		IsPro:             isPro,
@@ -2017,6 +1983,7 @@ func (s *Storage) GetBillingStatus(ctx context.Context, userID int64) (*models.B
 		Status:            status,
 		KeyCount:          keyCount,
 		RecommendedAmount: recommendedAmount,
+		Collection:        collection,
 		History:           history,
 	}, nil
 }
@@ -2050,6 +2017,12 @@ func (s *Storage) GetAllBillingRecords(ctx context.Context) (*models.AdminBillin
 		}
 		records = append(records, r)
 	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
 
 	if records == nil {
 		records = []models.BillingRecord{}
@@ -2067,16 +2040,27 @@ func (s *Storage) GetAllBillingRecords(ctx context.Context) (*models.AdminBillin
 			continue
 		}
 		st, err := s.GetBillingStatus(ctx, u.ID)
-		if err == nil && (st.IsDue || st.DaysRemaining <= 0) {
+		if err == nil && st.IsDue {
 			dueCount++
 		}
 	}
 
+	costs, err := s.GetBillingNodeCosts(ctx)
+	if err != nil {
+		return nil, err
+	}
+	confirmed := 0
+	for _, record := range records {
+		if record.Status == "confirmed" {
+			confirmed++
+		}
+	}
 	return &models.AdminBillingSummaryResponse{
-		TotalPayments: len(records),
+		TotalPayments: confirmed,
 		UsersDueCount: dueCount,
 		TotalUsers:    len(users),
 		Records:       records,
+		NodeCosts:     costs,
 	}, nil
 }
 

@@ -25,7 +25,7 @@ import { Loader } from './Loader';
 import { ConfirmModal } from './ConfirmModal';
 
 interface AdminOverviewProps {
-  onNavigateTab: (tab: 'overview' | 'nodes' | 'users' | 'all-keys' | 'logs' | 'settings' | 'news', nodeId?: number | null) => void;
+  onNavigateTab: (tab: 'overview' | 'nodes' | 'users' | 'all-keys' | 'logs' | 'settings' | 'news' | 'billing', nodeId?: number | null) => void;
   onRefreshGlobal?: () => void;
 }
 
@@ -589,16 +589,16 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
 
         {/* KPI 4: Financial Balance & Dues */}
         <div
-          onClick={() => onNavigateTab('users')}
+          onClick={() => onNavigateTab('billing')}
           className="p-5 rounded-2xl bg-[#06141B]/80 border border-[#1C3945] hover:border-[#D9B96E]/50 transition duration-200 cursor-pointer shadow-lg group"
         >
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-mono uppercase tracking-wider text-[#A8B4B7]">Фонд кластера</span>
+            <span className="text-xs font-mono uppercase tracking-wider text-[#A8B4B7]">Подтверждённые взносы</span>
             <CreditCard className="w-4 h-4 text-[#D9B96E] group-hover:scale-110 transition-transform" />
           </div>
           <div className="flex items-baseline space-x-2">
             <span className="text-3xl font-bold font-mono text-emerald-400">
-              {billingSummary?.total_payments ? `${billingSummary.total_payments} ₽` : 'Порядок'}
+              {billingSummary?.total_payments ?? 0}
             </span>
             <span className="text-xs text-[#A8B4B7]">взносов</span>
           </div>
@@ -606,7 +606,7 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
             <span className={dueUsersCount > 0 ? 'text-amber-400' : 'text-emerald-400'}>
               {dueUsersCount > 0 ? `${dueUsersCount} к оплате` : 'Все оплачено'}
             </span>
-            <span className="text-[#A8B4B7]">300+50 ₽/мес</span>
+            <span className="text-[#A8B4B7]">{billingSummary?.records.filter((record) => record.status === 'pending').length ?? 0} на проверке</span>
           </div>
         </div>
       </div>

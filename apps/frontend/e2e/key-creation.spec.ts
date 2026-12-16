@@ -238,7 +238,7 @@ test.describe('Mobile-First VPN Key Creation Flow', () => {
 
 test('Telegram Mini App suggests available suffixes after issuing a key', async ({ page }) => {
   await page.goto('/tma');
-  await page.getByRole('button', { name: 'Ключи', exact: true }).click();
+  await page.getByRole('button', { name: /^Ключи/ }).click();
   const start = page.getByRole('button', { name: /Создать (новый|первый) ключ/i });
   await start.click();
   await page.getByRole('button', { name: 'iPhone', exact: true }).click();

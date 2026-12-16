@@ -315,7 +315,7 @@ export interface BillingRecord {
   amount: number;
   currency: string;
   period_month: string;
-  status: 'confirmed' | 'pending';
+  status: 'confirmed' | 'pending' | 'rejected';
   note?: string;
   created_at: string;
 }
@@ -326,10 +326,11 @@ export interface BillingStatus {
   next_due_at: string;
   last_paid_at?: string;
   snoozed_until?: string;
-  status: 'paid' | 'due' | 'snoozed';
+  status: 'paid' | 'due' | 'snoozed' | 'pending';
   is_pro?: boolean;
   key_count?: number;
   recommended_amount?: number;
+  collection: { month: string; collected: number; target: number };
   history: BillingRecord[];
 }
 
@@ -338,6 +339,7 @@ export interface AdminBillingSummary {
   users_due_count: number;
   total_users: number;
   records: BillingRecord[];
+  node_costs: { id: number; name: string; monthly_cost: number }[];
 }
 
 export interface BillingRequisites {

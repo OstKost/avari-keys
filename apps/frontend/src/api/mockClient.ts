@@ -1838,138 +1838,75 @@ bandwidth:
 
   // Billing Mock Methods
   async getBillingStatus(): Promise<BillingStatus> {
-    await new Promise((r) => setTimeout(r, 100));
+    initializeMockBilling();
     const user = mockCurrentUser;
     const history = mockBillingRecords.filter((r) => r.user_id === user.id);
-    
-    let lastPaidAt: string | undefined = undefined;
-    let nextDueAt: Date;
-    
-    if (history.length > 0) {
-      lastPaidAt = history[0].created_at;
-      nextDueAt = new Date(new Date(lastPaidAt).getTime() + 30 * 24 * 3600 * 1000);
-    } else {
-      nextDueAt = new Date(new Date(user.created_at).getTime() + 30 * 24 * 3600 * 1000);
-    }
-
-    const now = Date.now();
-    const daysRemaining = Math.ceil((nextDueAt.getTime() - now) / (1000 * 3600 * 24));
+    const lastPaidAt = history.find((r) => r.status === 'confirmed')?.created_at;
+    const nextDueAt = mockPaidUntil[user.id] ?? Date.parse(user.created_at) + 30 * 86400000;
+    const daysRemaining = Math.ceil((nextDueAt - Date.now()) / 86400000);
     const snoozedUntil = mockSnoozeMap[user.id];
-
-    let isDue = false;
-    let status: 'paid' | 'due' | 'snoozed' = 'paid';
-
-    if (now >= nextDueAt.getTime() || daysRemaining <= 0) {
-      if (snoozedUntil && now < new Date(snoozedUntil).getTime()) {
-        isDue = false;
-        status = 'snoozed';
-      } else {
-        isDue = true;
-        status = 'due';
-      }
-    } else {
-      isDue = false;
-      status = 'paid';
-    }
-
-    const userKeys = mockKeys.filter((k) => k.user_id === user.id);
-    const keyCount = userKeys.length;
-    const isPro = Boolean(user.is_pro);
-    const baseAmount = isPro ? 300 : 200;
-    const extraPerKey = isPro ? 50 : 30;
-    const recommendedAmount = keyCount <= 3 ? baseAmount : baseAmount + (keyCount - 3) * extraPerKey;
-
+    const pending = history.some((r) => r.status === 'pending');
+    const snoozed = !!snoozedUntil && Date.now() < Date.parse(snoozedUntil);
+    const status: BillingStatus['status'] = pending ? 'pending' : daysRemaining <= 0 ? (snoozed ? 'snoozed' : 'due') : 'paid';
+    const keyCount = mockKeys.filter((k) => k.user_id === user.id).length;
+    const month = new Date().toISOString().substring(0, 7);
+    const cents = mockAllocations.filter((a) => a.month === month).reduce((sum, a) => sum + a.cents, 0);
+    const costCents = mockNodes.reduce((sum, n) => sum + Math.round((mockNodeCosts[n.id] ?? 0) * 100), 0);
     return {
-      is_due: isDue,
-      days_remaining: daysRemaining,
-      next_due_at: nextDueAt.toISOString(),
-      last_paid_at: lastPaidAt,
-      snoozed_until: snoozedUntil,
-      status: status,
-      is_pro: isPro,
-      key_count: keyCount,
-      recommended_amount: recommendedAmount,
-      history: history,
+      is_due: status === 'due', days_remaining: daysRemaining, next_due_at: new Date(nextDueAt).toISOString(),
+      last_paid_at: lastPaidAt, snoozed_until: snoozedUntil, status, is_pro: !!user.is_pro,
+      key_count: keyCount, recommended_amount: mockRecommended(user), history,
+      collection: { month, collected: cents / 100, target: Math.floor((costCents * 3 + 1) / 2) / 100 },
     };
   },
 
-  async payDues(amount?: number, note?: string): Promise<BillingStatus> {
-    await new Promise((r) => setTimeout(r, 150));
-    const user = mockCurrentUser;
-    const currentMonth = new Date().toISOString().substring(0, 7);
-    
-    const newRecord: BillingRecord = {
-      id: mockBillingRecords.length + 1,
-      user_id: user.id,
-      username: user.username,
-      amount: amount || 0,
-      currency: 'RUB',
-      period_month: currentMonth,
-      status: 'confirmed',
-      note: note || '',
-      created_at: new Date().toISOString(),
-    };
-
-    mockBillingRecords.unshift(newRecord);
-    delete mockSnoozeMap[user.id];
-
-    mockLogs.unshift({
-      id: mockLogs.length + 1,
-      user_id: user.id,
-      username: user.username,
-      action: 'payment_recorded',
-      category: 'billing',
-      ip_address: '192.168.1.10',
-      details: `Подтверждение оплаты взноса: период ${currentMonth}`,
-      created_at: new Date().toISOString(),
-    });
-
+  async payDues(amount?: number, note = ''): Promise<BillingStatus> {
+    initializeMockBilling();
+    validateMockAmount(amount);
+    if (new TextEncoder().encode(note).length > 2000) throw new Error('Комментарий слишком длинный');
+    mockBillingRecords.unshift({ id: nextMockBillingID(), user_id: mockCurrentUser.id, username: mockCurrentUser.username,
+      amount: amount!, currency: 'RUB', period_month: new Date().toISOString().substring(0, 7),
+      status: 'pending', note, created_at: new Date().toISOString() });
     return this.getBillingStatus();
   },
 
   async snoozeReminder(days: number = 1): Promise<BillingStatus> {
-    await new Promise((r) => setTimeout(r, 100));
-    const user = mockCurrentUser;
-    const snoozeDate = new Date(Date.now() + (days || 1) * 24 * 3600 * 1000).toISOString();
-    mockSnoozeMap[user.id] = snoozeDate;
-
-    mockLogs.unshift({
-      id: mockLogs.length + 1,
-      user_id: user.id,
-      username: user.username,
-      action: 'reminder_snoozed',
-      category: 'billing',
-      ip_address: '192.168.1.10',
-      details: `Напоминание о взносе отложено на ${days || 1} дн. (до завтра)`,
-      created_at: new Date().toISOString(),
-    });
-
+    mockSnoozeMap[mockCurrentUser.id] = new Date(Date.now() + (days || 1) * 86400000).toISOString();
     return this.getBillingStatus();
   },
 
   async getAdminBilling(): Promise<AdminBillingSummary> {
-    await new Promise((r) => setTimeout(r, 150));
-    const totalPayments = mockBillingRecords.length;
-    let dueCount = 0;
-    
-    for (const u of mockUsers) {
-      if (!u.is_active) continue;
-      const history = mockBillingRecords.filter((r) => r.user_id === u.id);
-      let nextDue = new Date(new Date(u.created_at).getTime() + 30 * 24 * 3600 * 1000);
-      if (history.length > 0) {
-        nextDue = new Date(new Date(history[0].created_at).getTime() + 30 * 24 * 3600 * 1000);
-      }
-      if (Date.now() >= nextDue.getTime()) {
-        dueCount++;
-      }
-    }
+    initializeMockBilling();
+    const dueCount = mockUsers.filter((u) => u.is_active &&
+      !mockBillingRecords.some((r) => r.user_id === u.id && r.status === 'pending') &&
+      Date.now() >= (mockPaidUntil[u.id] ?? Date.parse(u.created_at) + 30 * 86400000) &&
+      !(mockSnoozeMap[u.id] && Date.now() < Date.parse(mockSnoozeMap[u.id]))).length;
+    return { total_payments: mockBillingRecords.filter((r) => r.status === 'confirmed').length,
+      users_due_count: dueCount, total_users: mockUsers.length, records: [...mockBillingRecords],
+      node_costs: mockNodes.map((n) => ({ id: n.id, name: n.name, monthly_cost: mockNodeCosts[n.id] ?? 0 })) };
+  },
 
-    return {
-      total_payments: totalPayments,
-      users_due_count: dueCount,
-      total_users: mockUsers.length,
-      records: [...mockBillingRecords],
-    };
+  async reviewBillingPayment(id: number, action: 'confirm' | 'reject'): Promise<void> {
+    initializeMockBilling();
+    const rec = mockBillingRecords.find((r) => r.id === id);
+    if (!rec || rec.status !== 'pending') throw new Error('Заявка уже рассмотрена');
+    if (action === 'confirm') applyMockPayment(rec, Date.now());
+    rec.status = action === 'confirm' ? 'confirmed' : 'rejected';
+  },
+
+  async recordBillingPayment(userId: number, amount: number, note: string): Promise<BillingRecord> {
+    initializeMockBilling(); validateMockAmount(amount);
+    if (new TextEncoder().encode(note).length > 2000) throw new Error('Комментарий слишком длинный');
+    const user = mockUsers.find((u) => u.id === userId);
+    if (!user) throw new Error('Пользователь не найден');
+    const rec: BillingRecord = { id: nextMockBillingID(), user_id: user.id, username: user.username, amount,
+      currency: 'RUB', period_month: new Date().toISOString().substring(0, 7), status: 'confirmed', note, created_at: new Date().toISOString() };
+    applyMockPayment(rec, Date.now()); mockBillingRecords.unshift(rec); return rec;
+  },
+
+  async setBillingNodeCost(id: number, monthlyCost: number): Promise<void> {
+    if (!mockNodes.some((n) => n.id === id)) throw new Error('Сервер не найден');
+    validateMockAmount(monthlyCost, true); mockNodeCosts[id] = monthlyCost;
   },
 
   async getBillingRequisites(): Promise<BillingRequisites> {
@@ -2274,6 +2211,45 @@ const mockBillingRecords: BillingRecord[] = [
 ];
 
 const mockSnoozeMap: Record<number, string> = {};
+const mockPaidUntil: Record<number, number> = {};
+const mockNodeCosts: Record<number, number> = { 1: 800, 2: 700 };
+const mockAllocations: { month: string; cents: number }[] = [];
+let mockBillingInitialized = false;
+
+function validateMockAmount(amount: number | undefined, allowZero = false): void {
+  if (amount === undefined || !Number.isFinite(amount) || amount < 0 || (!allowZero && amount === 0) || amount > 1e9 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6) throw new Error('Укажите корректную сумму в рублях и копейках');
+}
+function nextMockBillingID(): number { return Math.max(0, ...mockBillingRecords.map((r) => r.id)) + 1; }
+function mockRecommended(user: User): number {
+  const count = mockKeys.filter((k) => k.user_id === user.id).length;
+  return (user.is_pro ? 300 : 200) + Math.max(0, count - 3) * (user.is_pro ? 50 : 30);
+}
+function applyMockPayment(rec: BillingRecord, now: number): void {
+  const user = mockUsers.find((u) => u.id === rec.user_id);
+  if (!user) throw new Error('Пользователь не найден');
+  const start = Math.max(now, mockPaidUntil[user.id] ?? Date.parse(user.created_at) + 30 * 86400000);
+  const cents = Math.round(rec.amount * 100);
+  const seconds = Math.floor(cents * 2592000 / (mockRecommended(user) * 100));
+  if (seconds <= 0 || seconds > 100 * 365 * 86400) throw new Error('Некорректный период оплаты');
+  const end = start + seconds * 1000;
+  let cursor = start, assigned = 0;
+  while (cursor < end) {
+    const d = new Date(cursor);
+    const boundary = Math.min(end, Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
+    const elapsed = Math.floor((boundary - start) / 1000);
+    const cumulative = Number(BigInt(cents) * BigInt(elapsed) / BigInt(seconds));
+    mockAllocations.push({ month: d.toISOString().substring(0, 7), cents: cumulative - assigned });
+    assigned = cumulative; cursor = boundary;
+  }
+  mockPaidUntil[user.id] = end;
+  delete mockSnoozeMap[user.id];
+}
+function initializeMockBilling(): void {
+  if (mockBillingInitialized) return;
+  mockBillingInitialized = true;
+  [...mockBillingRecords].filter((r) => r.status === 'confirmed').reverse().forEach((r) => applyMockPayment(r, Date.parse(r.created_at)));
+}
+
 
 let mockUpdateMode: UpdateMode = 'off';
 const defaultMockTorrentDomains = ['openbittorrent.com', 'tracker.opentrackr.org', 'thetracker.org', 'tracker.leechers-paradise.org', 'router.bittorrent.com', 'router.utorrent.com', 'dht.transmissionbt.com', 'dht.libtorrent.org'];
