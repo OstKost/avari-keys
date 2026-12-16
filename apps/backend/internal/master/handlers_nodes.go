@@ -5,8 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -16,7 +14,7 @@ import (
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
 )
 
-// User: Nodes & Telegram Proxies
+// User: Nodes
 
 func (s *Server) handleListActiveNodes(w http.ResponseWriter, r *http.Request) {
 	nodes, err := s.storage.ListActiveNodesPublic(r.Context())
@@ -85,40 +83,6 @@ func publicNodeStatus(blocked bool, online bool, status models.StatusDetail, ok 
 		out.State = "unknown"
 	}
 	return out
-}
-
-func (s *Server) handleGetTelegramProxies(w http.ResponseWriter, r *http.Request) {
-	secret := os.Getenv("TELEGRAM_PROXY_SECRET")
-	server := os.Getenv("TELEGRAM_PROXY_SERVER")
-	port := 8443
-	if raw := os.Getenv("TELEGRAM_PROXY_PORT"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 65535 {
-			s.writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "Invalid proxy port"})
-			return
-		}
-		port = n
-	}
-	if server == "" || secret == "" {
-		s.writeJSON(w, http.StatusOK, []models.TelegramProxyInfo{})
-		return
-	}
-	params := url.Values{"server": {server}, "port": {strconv.Itoa(port)}, "secret": {secret}}
-	link := "tg://proxy?" + params.Encode()
-
-	proxies := []models.TelegramProxyInfo{
-		{
-			ID:          "s2-fin",
-			Name:        "Финляндия (FIN)",
-			CountryCode: "FIN",
-			Server:      server,
-			Port:        port,
-			Secret:      secret,
-			Link:        link,
-			Status:      "online",
-		},
-	}
-	s.writeJSON(w, http.StatusOK, proxies)
 }
 
 // Admin: Nodes Management & Diagnostics

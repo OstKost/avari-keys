@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Key,
   Trash2,
@@ -21,6 +21,7 @@ type KeyActivityFilter = 'all' | 'online' | 'active_week' | 'zombies' | 'never';
 
 export function AdminAllKeys() {
   const { toast } = useToast();
+  const requestId = useRef(0);
   const [keys, setKeys] = useState<ClientConfigSummary[]>([]);
   const [nodes, setNodes] = useState<AdminNode[]>([]);
   const [loading, setLoading] = useState(true);
@@ -50,23 +51,30 @@ export function AdminAllKeys() {
   };
 
   const fetchKeys = useCallback(async (silent = false) => {
+    const id = ++requestId.current;
     try {
       if (!silent) setLoading(true);
       const res = await api.getAdminKeys({
         search: search.trim() || undefined,
         nodeId: selectedNodeId,
+        activity: activityFilter,
         page,
         limit,
       });
+      if (id !== requestId.current) return;
+      if (page > (res?.total_pages || 1)) {
+        setPage(res?.total_pages || 1);
+        return;
+      }
       setKeys(Array.isArray(res?.keys) ? res.keys : []);
       setTotalPages(res?.total_pages || 1);
       setTotalCount(res?.total_count || 0);
     } catch (err: any) {
-      toast.error(err.message || 'Ошибка загрузки реестра ключей');
+      if (id === requestId.current) toast.error(err.message || 'Ошибка загрузки реестра ключей');
     } finally {
-      if (!silent) setLoading(false);
+      if (id === requestId.current) setLoading(false);
     }
-  }, [search, selectedNodeId, page, limit, toast]);
+  }, [search, selectedNodeId, activityFilter, page, limit, toast]);
 
   useEffect(() => {
     fetchNodes();
@@ -74,6 +82,7 @@ export function AdminAllKeys() {
 
   useEffect(() => {
     fetchKeys();
+    return () => { requestId.current++; };
   }, [fetchKeys]);
 
   const handleConfirmDelete = async () => {
@@ -140,31 +149,6 @@ export function AdminAllKeys() {
     setPage(1);
   };
 
-  // Local filtering by activity (Handshake status)
-  const filteredKeys = useMemo(() => {
-    if (activityFilter === 'all') return keys;
-
-    return keys.filter((k) => {
-      const hs = (k.last_handshake || '').toLowerCase();
-      const isNever = !hs || hs.includes('не') || hs.includes('never');
-
-      if (activityFilter === 'never') return isNever;
-      if (activityFilter === 'online') {
-        return !isNever && (hs.includes('сек') || hs.includes('мин') || hs.includes('min') || hs.includes('sec'));
-      }
-      if (activityFilter === 'active_week') {
-        return !isNever && !hs.includes('мес') && !hs.includes('month');
-      }
-      if (activityFilter === 'zombies') {
-        return isNever || hs.includes('мес') || hs.includes('month');
-      }
-      return true;
-    });
-  }, [keys, activityFilter]);
-
-  // Rough subnet capacity indicator (/24 typically gives 253 usable client slots)
-  const subnetCapacityPercent = Math.min(100, Math.round((totalCount / 253) * 100));
-
   return (
     <div className="space-y-5 animate-fadeIn">
       {/* Header */}
@@ -179,44 +163,24 @@ export function AdminAllKeys() {
           </p>
         </div>
 
-        {/* IP Pool Allocation Badge */}
-        <div className="flex items-center space-x-3 px-3.5 py-2 rounded-2xl bg-[#06141B] border border-[#1C3945] text-xs font-mono">
-          <div className="space-y-1">
-            <div className="flex justify-between items-center text-[11px] text-[#A8B4B7]">
-              <span>Занято IP-адресов:</span>
-              <span className="font-bold text-[#F2F0E8] ml-2">{totalCount} / 253 ({subnetCapacityPercent}%)</span>
-            </div>
-            <div className="w-36 h-1.5 bg-[#102833] rounded-full overflow-hidden">
-              <div
-                className={`h-full rounded-full transition-all duration-300 ${
-                  subnetCapacityPercent > 80
-                    ? 'bg-rose-500'
-                    : subnetCapacityPercent > 50
-                    ? 'bg-amber-400'
-                    : 'bg-emerald-400'
-                }`}
-                style={{ width: `${Math.max(5, subnetCapacityPercent)}%` }}
-              />
-            </div>
-          </div>
-        </div>
+
       </div>
 
       {/* Activity Filter Pills */}
       <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
         <button
-          onClick={() => setActivityFilter('all')}
+          onClick={() => { setActivityFilter('all'); setPage(1); }}
           className={`px-3 py-1.5 rounded-xl text-xs font-mono font-semibold whitespace-nowrap transition ${
             activityFilter === 'all'
               ? 'bg-[#D9B96E] text-[#06141B] shadow-sm'
               : 'bg-[#0A1D26] text-[#A8B4B7] hover:text-[#F2F0E8] border border-[#1C3945]'
           }`}
         >
-          Все ({totalCount})
+          Все
         </button>
 
         <button
-          onClick={() => setActivityFilter('online')}
+          onClick={() => { setActivityFilter('online'); setPage(1); }}
           className={`px-3 py-1.5 rounded-xl text-xs font-mono font-semibold whitespace-nowrap transition flex items-center space-x-1.5 ${
             activityFilter === 'online'
               ? 'bg-emerald-600 text-white shadow-sm'
@@ -228,7 +192,7 @@ export function AdminAllKeys() {
         </button>
 
         <button
-          onClick={() => setActivityFilter('active_week')}
+          onClick={() => { setActivityFilter('active_week'); setPage(1); }}
           className={`px-3 py-1.5 rounded-xl text-xs font-mono font-semibold whitespace-nowrap transition ${
             activityFilter === 'active_week'
               ? 'bg-cyan-600 text-white shadow-sm'
@@ -239,7 +203,7 @@ export function AdminAllKeys() {
         </button>
 
         <button
-          onClick={() => setActivityFilter('zombies')}
+          onClick={() => { setActivityFilter('zombies'); setPage(1); }}
           className={`px-3 py-1.5 rounded-xl text-xs font-mono font-semibold whitespace-nowrap transition flex items-center space-x-1.5 ${
             activityFilter === 'zombies'
               ? 'bg-amber-600 text-white shadow-sm'
@@ -250,7 +214,7 @@ export function AdminAllKeys() {
         </button>
 
         <button
-          onClick={() => setActivityFilter('never')}
+          onClick={() => { setActivityFilter('never'); setPage(1); }}
           className={`px-3 py-1.5 rounded-xl text-xs font-mono font-semibold whitespace-nowrap transition ${
             activityFilter === 'never'
               ? 'bg-slate-700 text-white shadow-sm'
@@ -319,7 +283,7 @@ export function AdminAllKeys() {
             </tr>
           </thead>
           <tbody className="divide-y divide-[#1C3945]/70 bg-[#0A1D26]/40 font-sans">
-            {filteredKeys.map((k) => (
+            {keys.map((k) => (
               <tr key={k.id} className="hover:bg-[#102833]/50 transition duration-150">
                 <td className="px-5 py-3.5 text-[#718187] font-mono text-sm">#{k.id}</td>
                 <td className="px-5 py-3.5">
@@ -365,7 +329,7 @@ export function AdminAllKeys() {
                   <div className="flex items-center space-x-1.5 text-xs font-mono text-[#A8B4B7]">
                     <span
                       className={`w-2 h-2 rounded-full ${
-                        k.last_handshake && !k.last_handshake.includes('Не')
+                        k.last_handshake_epoch && k.last_handshake_epoch > Math.floor(Date.now() / 1000) - 15 * 60
                           ? 'bg-emerald-400 animate-pulse'
                           : 'bg-[#718187]'
                       }`}
@@ -398,7 +362,7 @@ export function AdminAllKeys() {
               </tr>
             ))}
             {loading && <Loader size="table" colSpan={8} text="Загрузка реестра VPN-ключей..." />}
-            {filteredKeys.length === 0 && !loading && (
+            {keys.length === 0 && !loading && (
               <tr>
                 <td colSpan={8} className="text-center py-12 text-[#718187] text-xs font-mono uppercase tracking-wider">
                   {search || selectedNodeId || activityFilter !== 'all'

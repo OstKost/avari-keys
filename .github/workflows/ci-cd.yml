@@ -58,7 +58,6 @@ jobs:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           DEPLOY_NODE_INVENTORY: ${{ secrets.DEPLOY_NODE_INVENTORY }}
           CASCADE_GATEWAY_HOST: ${{ secrets.CASCADE_GATEWAY_HOST }}
-          TELEGRAM_PROXY_SERVER: ${{ secrets.TELEGRAM_PROXY_SERVER }}
           NETWORK_PROBE_TARGETS: ${{ secrets.NETWORK_PROBE_TARGETS }}
           CASCADE_EGRESS_CONFIG: ${{ secrets.CASCADE_EGRESS_CONFIG }}
         run: python3 scripts/check_private_inventory.py
@@ -226,9 +225,6 @@ jobs:
           SSH_PORT: ${{ secrets.SSH_PORT || '22' }}
           RUN_ID: ${{ github.run_id }}
           NETWORK_PROBE_TARGETS: ${{ secrets.NETWORK_PROBE_TARGETS }}
-          TELEGRAM_PROXY_SERVER: ${{ secrets.TELEGRAM_PROXY_SERVER }}
-          TELEGRAM_PROXY_SECRET: ${{ secrets.TELEGRAM_PROXY_SECRET }}
-          TELEGRAM_PROXY_PORT: ${{ secrets.TELEGRAM_PROXY_PORT }}
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
           NETWORK_PROBE_INTERFACE: ${{ secrets.MASTER_PUBLIC_INTERFACE }}
         run: |
@@ -246,7 +242,7 @@ jobs:
           python3 -c '
           import os
           print("[Service]")
-          for key in ("NETWORK_PROBE_TARGETS", "TELEGRAM_PROXY_SERVER", "TELEGRAM_PROXY_SECRET", "TELEGRAM_PROXY_PORT", "JWT_SECRET", "NETWORK_PROBE_INTERFACE"):
+          for key in ("NETWORK_PROBE_TARGETS", "JWT_SECRET", "NETWORK_PROBE_INTERFACE"):
               value = os.environ.get(key, "")
               if not value:
                   raise SystemExit("Missing runtime secret: " + key)

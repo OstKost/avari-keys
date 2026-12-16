@@ -23,7 +23,6 @@ import {
   NewsItem,
   CreateNewsPayload,
   UpdateNewsPayload,
-  TelegramProxyInfo,
   ProtocolType,
   TelegramMiniAppAuthResponse,
   UpdateMode,
@@ -236,17 +235,6 @@ const realApi = {
       headers: getAuthHeaders(),
     });
     const data = await handleResponse<ClientConfigSummary[]>(res);
-    return Array.isArray(data) ? data : [];
-  },
-
-  async getTelegramProxies(): Promise<TelegramProxyInfo[]> {
-    if (isMockMode()) {
-      return mockApi.getTelegramProxies();
-    }
-    const res = await fetch(`${API_BASE}/proxies/telegram`, {
-      headers: getAuthHeaders(),
-    });
-    const data = await handleResponse<TelegramProxyInfo[]>(res);
     return Array.isArray(data) ? data : [];
   },
 
@@ -583,12 +571,14 @@ const realApi = {
   async getAdminKeys(params?: {
     search?: string;
     nodeId?: number;
+    activity?: 'all' | 'online' | 'active_week' | 'zombies' | 'never';
     page?: number;
     limit?: number;
   }): Promise<PaginatedKeysResponse> {
     const query = new URLSearchParams();
     if (params?.search) query.set('search', params.search);
     if (params?.nodeId) query.set('node_id', params.nodeId.toString());
+    if (params?.activity) query.set('activity', params.activity);
     if (params?.page) query.set('page', params.page.toString());
     if (params?.limit) query.set('limit', params.limit.toString());
 

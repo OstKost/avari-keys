@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 
 root = Path(__file__).resolve().parents[1]
 values = set()
-for key in ('SSH_HOST', 'SLAVE_HOSTS', 'CASCADE_GATEWAY_HOST', 'TELEGRAM_PROXY_SERVER'):
+for key in ('SSH_HOST', 'SLAVE_HOSTS', 'CASCADE_GATEWAY_HOST'):
     values.update(os.environ.get(key, '').split())
 for key, fields in [('NETWORK_PROBE_TARGETS', ('ip', 'domain')), ('CASCADE_EGRESS_CONFIG', ('endpoint',))]:
     raw = os.environ.get(key, '')
