@@ -12,6 +12,19 @@
 - Для production-кластера отключить `is_active` у `#5`, `#6`, `#7` с резервной копией БД.
 
 ## Проверка
-- [ ] `make check-ci`
-- [ ] Публичный `/api/v1/nodes` не содержит `#5`, `#6`, `#7`.
-- [ ] Дашборд и Telegram-команды показывают только активные узлы.
+- [x] `make check-ci` прошёл (lint, `go test -race`, Linux amd64/arm64, SPA).
+- [x] Публичный `/api/v1/nodes` не содержит `#5`, `#6`, `#7`; админ-список
+  возвращает их с `is_active=false`, дашборд считает `4` активных узла.
+- [x] Telegram-команды `/status` и `/nodes` фильтруют неактивные узлы (тест).
+- [x] На S0 из `/etc/avari-keys/egress.json` убран `awg4` (S4), резервная копия
+  `/etc/avari-keys/egress.json.bak-20261221-disable-s4`; приоритет failover
+  каскада обновлён на `awg1, awg3, awg2`.
+- [x] В Master SQLite `is_active=0` для `#5`, `#6`, `#7`; резервная копия
+  `/opt/avari-keys/data/avari-master.db.bak-20261221-disable-s4-s5p`.
+- [x] Master и SPA развёрнуты коммитом `422bb22`; `avari-master` активен,
+  уведомления по S4/S5P больше не генерируются.
+
+Примечание: общий запуск CI после merge в `main` успешно развернул Master и SPA;
+шаги деплоя Slave и post-deploy-smoke остаются красными из-за прежней проблемы
+SSH-preflight и того, что приватный `DEPLOY_NODE_INVENTORY` всё ещё содержит
+выключенные узлы `#5/#6` до их переноса в новый кластер.
