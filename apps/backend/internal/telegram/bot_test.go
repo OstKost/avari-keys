@@ -295,7 +295,7 @@ func TestTelegramBotSecurityAndLinking(t *testing.T) {
 	// 8. Linked user sends /billing -> gets billing status
 	bot.ProcessMessage(ctx, validUserChatID, "king_aragorn", "Aragorn", "/billing")
 	lastText = getLastMessageText()
-	if !strings.Contains(lastText, "Статус взносов") {
+	if !strings.Contains(lastText, "Статус взносов") || !strings.Contains(lastText, "Общий сбор") {
 		t.Fatalf("expected billing info, got: %q", lastText)
 	}
 
@@ -676,7 +676,7 @@ func TestTelegramBotPaidDuesCallbackQuery(t *testing.T) {
 	}
 	mu.Unlock()
 
-	// 4. Test account owner clicks "Оплатил" -> payment recorded
+	// 4. The owner is directed to enter the amount in the app.
 	ownerCB := &telegram.TGCallbackQuery{
 		ID: "cb_owner_1",
 		From: telegram.TGUser{
@@ -694,23 +694,17 @@ func TestTelegramBotPaidDuesCallbackQuery(t *testing.T) {
 	}
 	bot.ProcessCallbackQuery(ctx, ownerCB)
 
-	// Verify payment recorded in storage
+	// The callback must not create or confirm a payment without an amount.
 	records, err := store.GetBillingRecords(ctx, user.ID)
-	if err != nil || len(records) == 0 {
-		t.Fatalf("expected billing record to be inserted, err: %v, count: %d", err, len(records))
+	if err != nil || len(records) != 0 {
+		t.Fatalf("unexpected billing records: %v, %v", records, err)
 	}
-
 	mu.Lock()
-	if len(answeredCallbacks) == 0 || !strings.Contains(answeredCallbacks[len(answeredCallbacks)-1]["text"].(string), "зафиксирована") {
-		mu.Unlock()
-		t.Fatalf("expected success callback answer for owner, got: %+v", answeredCallbacks)
+	defer mu.Unlock()
+	if len(answeredCallbacks) == 0 || !strings.Contains(answeredCallbacks[len(answeredCallbacks)-1]["text"].(string), "Укажите сумму") {
+		t.Fatalf("expected a prompt to enter the amount, got: %+v", answeredCallbacks)
 	}
 
-	if len(editedMessages) == 0 || !strings.Contains(editedMessages[len(editedMessages)-1]["text"].(string), "Взнос подтвержден") {
-		mu.Unlock()
-		t.Fatalf("expected reminder message to be edited with confirmation, got: %+v", editedMessages)
-	}
-	mu.Unlock()
 }
 
 func TestTelegramBotPasswordResetApprovalCallbackQuery(t *testing.T) {
@@ -870,3 +864,114 @@ func TestTelegramBotPasswordResetApprovalCallbackQuery(t *testing.T) {
 	mu.Unlock()
 }
 
+func TestBillingRemindersRespectPaidAndPendingPeriods(t *testing.T) {
+	var mu sync.Mutex
+	var chats []int64
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "sendMessage") {
+			var payload struct {
+				ChatID int64 `json:"chat_id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			mu.Lock()
+			chats = append(chats, payload.ChatID)
+			mu.Unlock()
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
+	}))
+	defer mock.Close()
+	store, cleanup := setupTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	makeUser := func(name string, id int64, due time.Time) int64 {
+		t.Helper()
+		u, err := store.CreateUser(ctx, name, "password123")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = store.SetUserActive(ctx, u.ID, true); err != nil {
+			t.Fatal(err)
+		}
+		if err = store.SaveTelegramChat(ctx, models.TelegramChat{ChatID: id, UserID: &u.ID, AlertsEnabled: true}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = store.DB().Exec(`INSERT INTO billing_paid_until(user_id,paid_until) VALUES(?,?)`, u.ID, due); err != nil {
+			t.Fatal(err)
+		}
+		return u.ID
+	}
+	now := time.Now().UTC()
+	makeUser("due-user", 101, now.Add(-time.Hour))
+	makeUser("near-user", 102, now.Add(time.Hour))
+	pending := makeUser("pending-user", 103, now.Add(-time.Hour))
+	snoozed := makeUser("snoozed-user", 104, now.Add(-time.Hour))
+	if _, err := store.SubmitBillingPayment(ctx, pending, 100, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SnoozeBillingReminder(ctx, snoozed, 1); err != nil {
+		t.Fatal(err)
+	}
+	bot := telegram.NewBot(telegram.Config{APIURL: mock.URL, Token: "test-token", Storage: store})
+	if err := bot.BroadcastBillingReminders(ctx); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(chats) != 1 || chats[0] != 101 {
+		t.Fatalf("unexpected reminder recipients: %v", chats)
+	}
+}
+
+func TestStatusAndNodesCommandsHideInactiveNodes(t *testing.T) {
+	var sent []string
+	var mu sync.Mutex
+	mockTG := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "sendMessage") {
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			mu.Lock()
+			if text, ok := payload["text"].(string); ok {
+				sent = append(sent, text)
+			}
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok": true, "result": {"message_id": 1}}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok": true, "result": []}`))
+	}))
+	defer mockTG.Close()
+
+	store, cleanup := setupTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	_ = store.SaveTelegramChat(ctx, models.TelegramChat{ChatID: 42, Username: "admin", FirstName: "Admin", IsAdmin: true, AlertsEnabled: true})
+
+	nodes := []models.NodeWithStatus{
+		{Node: models.Node{ID: 1, Name: "Active Node", Type: "cascade", IsActive: true}, Online: true, LatencyMs: 12},
+		{Node: models.Node{ID: 2, Name: "Disabled Node", Type: "direct", IsActive: false}},
+	}
+	bot := telegram.NewBot(telegram.Config{
+		APIURL:  mockTG.URL,
+		Token:   "dummy_token",
+		Enabled: true,
+		Storage: store,
+		NodeLister: func(context.Context) ([]models.NodeWithStatus, error) {
+			return nodes, nil
+		},
+	})
+
+	bot.ProcessMessage(ctx, 42, "admin", "Admin", "/status")
+	bot.ProcessMessage(ctx, 42, "admin", "Admin", "/nodes")
+
+	mu.Lock()
+	defer mu.Unlock()
+	joined := strings.Join(sent, "\n")
+	if !strings.Contains(joined, "Active Node") {
+		t.Fatalf("expected active node in bot output: %s", joined)
+	}
+	if strings.Contains(joined, "Disabled Node") {
+		t.Fatalf("disabled node leaked into bot output: %s", joined)
+	}
+}

@@ -45,7 +45,7 @@ test('cascade status and long confirmation actions fit a narrow screen', async (
   await expect(bar.getByText(/S1/)).toBeVisible();
   const bounds = await bar.boundingBox();
   expect(bounds && bounds.x + bounds.width).toBeLessThanOrEqual(320);
-  await page.getByRole('button', { name: /S2.*Финляндия/ }).click();
+  await page.getByRole('button', { name: /S2.*Финляндия/ }).first().click();
   const confirm = page.getByRole('button', { name: 'Переключить сейчас' });
   await expect(confirm).toBeVisible();
   const confirmBounds = await confirm.boundingBox();
@@ -69,8 +69,8 @@ for (const viewport of [{ width: 320, height: 480 }, { width: 640, height: 320 }
     await page.goto('/billing');
     await page.getByRole('button', { name: 'Я оплатил взнос' }).click();
     const payment = page.locator('body > .modal-presence > .fixed').last();
-    await expect(payment.getByRole('heading', { name: 'Подтвердить оплату' })).toBeVisible();
-    const paymentAction = payment.getByRole('button', { name: /подтвердить/i });
+    await expect(payment.getByRole('heading', { name: 'Сообщить об оплате' })).toBeVisible();
+    const paymentAction = payment.getByRole('button', { name: /отправить заявку/i });
     await paymentAction.scrollIntoViewIfNeeded();
     await expect(paymentAction).toBeInViewport();
     await payment.getByRole('button', { name: 'Отмена' }).click();
@@ -110,7 +110,7 @@ test('Telegram key creation works in landscape', async ({ page }) => {
   await page.getByRole('button', { name: 'Отмена', exact: true }).click();
 });
 
-test('admin and proxy dialogs keep actions reachable in landscape', async ({ page }) => {
+test('admin dialogs keep actions reachable in landscape', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 320 });
   await page.goto('/admin/nodes');
   await page.getByRole('button', { name: 'Добавить Сервер', exact: true }).click();
@@ -127,13 +127,6 @@ test('admin and proxy dialogs keep actions reachable in landscape', async ({ pag
   await expect(save).toBeInViewport();
   await modal.getByRole('button', { name: 'Отмена' }).click();
 
-  await page.goto('/keys');
-  await page.getByRole('button', { name: 'Telegram Прокси' }).click();
-  modal = page.locator('body > .modal-presence > .fixed').last();
-  const open = modal.getByRole('button', { name: 'Открыть в Telegram' });
-  await open.scrollIntoViewIfNeeded();
-  await expect(open).toBeInViewport();
-  await modal.getByTitle('Закрыть').click();
 });
 
 test('Telegram mock roles fit the landscape viewport', async ({ page }) => {

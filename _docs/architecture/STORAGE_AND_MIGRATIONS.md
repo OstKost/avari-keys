@@ -39,6 +39,10 @@ erDiagram
 | `node_traffic_daily` | Посуточная статистика по серверам | `date` (YYYY-MM-DD), `node_id`, `rx_bytes`, `tx_bytes` |
 | `audit_logs` | Журнал действий пользователей и админов | `id`, `user_id`, `username`, `action`, `category`, `ip_address`, `details`, `created_at` |
 | `billing_records` | История взносов пользователей | `id`, `user_id`, `username`, `amount`, `period_month`, `status`, `note` |
+| `billing_node_costs` | Месячная стоимость серверов в копейках | `node_id`, `monthly_cents` |
+| `billing_paid_until` | Окончание оплаченного периода | `user_id`, `paid_until` |
+| `billing_payment_details` | Зафиксированный тариф и границы подтверждённого платежа | `record_id`, `rate_cents`, `period_start`, `period_end`, `confirmed_at` |
+| `billing_allocations` | Распределение суммы платежа по UTC-месяцам | `record_id`, `month`, `amount_cents` |
 | `announcements` | Новости и системные оповещения | `id`, `title`, `content`, `category`, `is_pinned`, `author_name` |
 | `telegram_chats` | Привязанные Telegram аккаунты | `chat_id`, `user_id`, `username`, `first_name`, `is_admin` |
 | `telegram_link_tokens` | Одноразовые токены связывания с ботом | `token`, `user_id`, `created_at` |
@@ -53,7 +57,8 @@ erDiagram
 2. При вызове `NewSQLiteStorage(dbPath)` метод `runMigrations(db)` последовательно применяет необходимые шаги:
    - **Версия 1**: Базовая схема (пользователи, ноды, ключи, аудит, биллинг, новости, телеметрия).
    - **Версия 2**: Добавление поддержки `has_vless` в таблицу `nodes` и `protocol` в `client_configs`.
-3. Для обеспечения 100% обратной совместимости с существующими БД и специфическими тестами вызывается вспомогательный метод `ensureColumns(db)`, проверяющий наличие колонок через `PRAGMA table_info`.
+   - **Версия 10**: Атомарный переход на общий сбор с однократной очисткой старых взносов, 15-дневным периодом для существующих пользователей и новостью.
+3. Для совместимости схемы с существующими БД и специфическими тестами вызывается вспомогательный метод `ensureColumns(db)`, проверяющий наличие колонок через `PRAGMA table_info`.
 
 ---
 

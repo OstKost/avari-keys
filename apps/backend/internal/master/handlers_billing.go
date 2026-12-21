@@ -1,13 +1,17 @@
 package master
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/auth"
 	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/models"
+	"github.com/OstKost/avari-keys-mvp/apps/backend/internal/storage"
 )
 
 func (s *Server) handleGetDashboardStats(w http.ResponseWriter, r *http.Request) {
@@ -37,13 +41,20 @@ func (s *Server) handleGetDashboardStats(w http.ResponseWriter, r *http.Request)
 			}
 		}
 
+		activeNodes := 0
+		for _, n := range nodes {
+			if n.IsActive {
+				activeNodes++
+			}
+		}
+
 		stats = &models.DashboardStatsResponse{
 			TotalUsers:            len(users),
 			ActiveUsers:           activeUsers,
 			PendingUsers:          pendingUsers,
 			TotalKeys:             len(allConfigs),
-			TotalNodes:            len(nodes),
-			OnlineNodes:           len(nodes),
+			TotalNodes:            activeNodes,
+			OnlineNodes:           activeNodes,
 			SystemStatus:          "operational",
 			GeneratedAt:           time.Now().UTC(),
 			TotalTrafficFormatted: "0 B",
@@ -72,15 +83,17 @@ func (s *Server) handleGetBillingStatus(w http.ResponseWriter, r *http.Request) 
 func (s *Server) handlePayDues(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.GetUserFromContext(r.Context())
 	var req models.PayDuesRequest
-	_ = json.NewDecoder(r.Body).Decode(&req)
-
-	rec, err := s.storage.RecordPayment(r.Context(), claims.UserID, claims.Username, req.Amount, req.Note)
-	if err != nil {
-		s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+	if !s.decodeJSON(w, r, &req) {
 		return
 	}
 
-	details := fmt.Sprintf("Подтверждение оплаты взноса: период %s", rec.PeriodMonth)
+	rec, err := s.storage.SubmitBillingPayment(r.Context(), claims.UserID, req.Amount, req.Note)
+	if err != nil {
+		s.writeBillingError(w, err)
+		return
+	}
+
+	details := fmt.Sprintf("Заявка на подтверждение взноса: период %s", rec.PeriodMonth)
 	if req.Note != "" {
 		details += fmt.Sprintf(" (%s)", req.Note)
 	}
@@ -93,6 +106,93 @@ func (s *Server) handlePayDues(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.writeJSON(w, http.StatusOK, status)
+}
+
+func (s *Server) writeBillingError(w http.ResponseWriter, err error) {
+	code := http.StatusInternalServerError
+	switch {
+	case errors.Is(err, storage.ErrBillingInvalid):
+		code = http.StatusBadRequest
+	case errors.Is(err, storage.ErrBillingNotPending):
+		code = http.StatusConflict
+	case errors.Is(err, sql.ErrNoRows):
+		code = http.StatusNotFound
+	}
+	s.writeJSON(w, code, map[string]string{"error": err.Error()})
+}
+
+func (s *Server) handleAdminReviewBilling(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.writeBillingError(w, storage.ErrBillingInvalid)
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+	}
+	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	switch req.Action {
+	case "confirm":
+		err = s.storage.ConfirmBillingPayment(r.Context(), id)
+	case "reject":
+		err = s.storage.RejectBillingPayment(r.Context(), id)
+	default:
+		s.writeBillingError(w, storage.ErrBillingInvalid)
+		return
+	}
+	if err != nil {
+		s.writeBillingError(w, err)
+		return
+	}
+	claims, _ := auth.GetUserFromContext(r.Context())
+	s.logActivity(r, &claims.UserID, claims.Username, models.CategoryBilling, "payment_"+req.Action, fmt.Sprintf("Заявка на взнос #%d", id))
+	s.writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleAdminRecordBilling(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		UserID int64   `json:"user_id"`
+		Amount float64 `json:"amount"`
+		Note   string  `json:"note"`
+	}
+	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	rec, err := s.storage.RecordPayment(r.Context(), req.UserID, "", req.Amount, req.Note)
+	if err != nil {
+		s.writeBillingError(w, err)
+		return
+	}
+	claims, _ := auth.GetUserFromContext(r.Context())
+	s.logActivity(r, &claims.UserID, claims.Username, models.CategoryBilling, "payment_recorded_admin", fmt.Sprintf("Взнос #%d за пользователя #%d", rec.ID, req.UserID))
+	s.writeJSON(w, http.StatusCreated, rec)
+}
+
+func (s *Server) handleAdminBillingNodeCost(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 {
+		s.writeBillingError(w, storage.ErrBillingInvalid)
+		return
+	}
+	var req struct {
+		MonthlyCost *float64 `json:"monthly_cost"`
+	}
+	if !s.decodeJSON(w, r, &req) {
+		return
+	}
+	if req.MonthlyCost == nil {
+		s.writeBillingError(w, storage.ErrBillingInvalid)
+		return
+	}
+	if err = s.storage.SetBillingNodeCost(r.Context(), id, *req.MonthlyCost); err != nil {
+		s.writeBillingError(w, err)
+		return
+	}
+	claims, _ := auth.GetUserFromContext(r.Context())
+	s.logActivity(r, &claims.UserID, claims.Username, models.CategoryBilling, "node_cost_updated", fmt.Sprintf("Стоимость сервера #%d: %.2f ₽", id, *req.MonthlyCost))
+	s.writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Server) handleSnoozeDues(w http.ResponseWriter, r *http.Request) {

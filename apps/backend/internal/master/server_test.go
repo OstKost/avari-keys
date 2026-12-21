@@ -524,8 +524,46 @@ func TestAdminNodeEditFlow(t *testing.T) {
 
 	var updatedNode models.Node
 	_ = json.NewDecoder(rec.Body).Decode(&updatedNode)
-	if updatedNode.Name != "Direct Frankfurt S2 (Renamed)" || !updatedNode.IsMobileOptimized || updatedNode.ProviderURL != "https://console.hetzner.cloud" {
+	if updatedNode.Name != "Direct Frankfurt S2 (Renamed)" || !updatedNode.IsMobileOptimized || updatedNode.ProviderURL != "https://console.hetzner.cloud" || !updatedNode.IsActive {
 		t.Fatalf("invalid updated node data: %+v", updatedNode)
+	}
+
+	// 4. Disable node via PUT /api/v1/admin/nodes/{id}
+	disable := false
+	updateNodeBody, _ = json.Marshal(models.UpdateNodeRequest{
+		Name:     updatedNode.Name,
+		Type:     updatedNode.Type,
+		APIURL:   updatedNode.APIURL,
+		IsActive: &disable,
+	})
+	req = httptest.NewRequest("PUT", fmt.Sprintf("/api/v1/admin/nodes/%d", createdNode.ID), bytes.NewReader(updateNodeBody))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for disabling node, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	updatedNode = models.Node{}
+	_ = json.NewDecoder(rec.Body).Decode(&updatedNode)
+	if updatedNode.IsActive {
+		t.Fatalf("expected node to be disabled: %+v", updatedNode)
+	}
+
+	// Disabled node must disappear from the public node list.
+	handler = masterSrv.Handler()
+	req = httptest.NewRequest("GET", "/api/v1/nodes", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for public nodes, got %d", rec.Code)
+	}
+	var publicNodes []models.NodePublic
+	_ = json.NewDecoder(rec.Body).Decode(&publicNodes)
+	for _, node := range publicNodes {
+		if node.ID == createdNode.ID {
+			t.Fatalf("disabled node #%d exposed in public node list", createdNode.ID)
+		}
 	}
 }
 
@@ -961,8 +999,8 @@ func TestBillingEndpoints(t *testing.T) {
 	}
 	var adminSummary models.AdminBillingSummaryResponse
 	_ = json.NewDecoder(rec.Body).Decode(&adminSummary)
-	if adminSummary.TotalPayments < 1 {
-		t.Fatalf("expected at least 1 payment record, got %d", adminSummary.TotalPayments)
+	if adminSummary.TotalPayments != 0 || len(adminSummary.Records) != 1 || adminSummary.Records[0].Status != "pending" {
+		t.Fatalf("expected one pending record, got %+v", adminSummary)
 	}
 
 	// 8. Test Billing Requisites GET & PUT
@@ -1599,55 +1637,6 @@ func TestBackupServersAndPROTierFlow(t *testing.T) {
 	handler.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 Forbidden after disabling PRO, got %d", rec.Code)
-	}
-}
-
-func TestTelegramProxiesEndpoint(t *testing.T) {
-	t.Setenv("TELEGRAM_PROXY_SERVER", "s2.example.net")
-	t.Setenv("TELEGRAM_PROXY_SECRET", "test-secret")
-	masterSrv, _, _, cleanup := setupTestEnvironment(t)
-	defer cleanup()
-
-	handler := masterSrv.Handler()
-
-	// 1. Login as admin
-	adminLoginBody, _ := json.Marshal(models.LoginRequest{
-		Username: "Forve",
-		Password: "AdminPass123!",
-	})
-	req := httptest.NewRequest("POST", "/api/v1/auth/login", bytes.NewReader(adminLoginBody))
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK for admin login, got %d", rec.Code)
-	}
-
-	var loginResp models.LoginResponse
-	_ = json.NewDecoder(rec.Body).Decode(&loginResp)
-
-	// 2. Query /api/v1/proxies/telegram
-	req = httptest.NewRequest("GET", "/api/v1/proxies/telegram", nil)
-	req.Header.Set("Authorization", "Bearer "+loginResp.Token)
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 OK for telegram proxies, got %d: %s", rec.Code, rec.Body.String())
-	}
-
-	var proxies []models.TelegramProxyInfo
-	if err := json.NewDecoder(rec.Body).Decode(&proxies); err != nil {
-		t.Fatalf("failed to decode proxies json: %v", err)
-	}
-
-	if len(proxies) == 0 {
-		t.Fatalf("expected at least 1 proxy in response")
-	}
-
-	p := proxies[0]
-	if p.Server != "s2.example.net" || p.Port != 8443 || !strings.Contains(p.Link, "tg://proxy") {
-		t.Fatalf("unexpected proxy info: %+v", p)
 	}
 }
 

@@ -15,6 +15,7 @@ import {
   EgressStatusResponse,
   BillingStatus,
   AdminBillingSummary,
+  BillingRecord,
   BillingRequisites,
   TelegramStatusResponse,
   TelegramSettings,
@@ -22,7 +23,6 @@ import {
   NewsItem,
   CreateNewsPayload,
   UpdateNewsPayload,
-  TelegramProxyInfo,
   ProtocolType,
   TelegramMiniAppAuthResponse,
   UpdateMode,
@@ -238,17 +238,6 @@ const realApi = {
     return Array.isArray(data) ? data : [];
   },
 
-  async getTelegramProxies(): Promise<TelegramProxyInfo[]> {
-    if (isMockMode()) {
-      return mockApi.getTelegramProxies();
-    }
-    const res = await fetch(`${API_BASE}/proxies/telegram`, {
-      headers: getAuthHeaders(),
-    });
-    const data = await handleResponse<TelegramProxyInfo[]>(res);
-    return Array.isArray(data) ? data : [];
-  },
-
   async createKey(nodeId: number, deviceName: string, psk?: boolean, protocol?: ProtocolType, routeBlockedResources = false): Promise<ClientConfigDetail> {
     if (isMockMode()) {
       return mockApi.createKey(nodeId, deviceName, psk, protocol, routeBlockedResources);
@@ -444,6 +433,7 @@ const realApi = {
       portProfile?: 'stealth_quic' | 'classic_awg' | 'custom';
       awgPort?: number;
       hysteriaPort?: number;
+      isActive?: boolean;
     }
   ): Promise<AdminNode> {
     if (isMockMode()) {
@@ -467,6 +457,7 @@ const realApi = {
         port_profile: data.portProfile,
         awg_port: data.awgPort,
         hysteria_port: data.hysteriaPort,
+        is_active: data.isActive,
       }),
     });
     return handleResponse<AdminNode>(res);
@@ -582,12 +573,14 @@ const realApi = {
   async getAdminKeys(params?: {
     search?: string;
     nodeId?: number;
+    activity?: 'all' | 'online' | 'active_week' | 'zombies' | 'never';
     page?: number;
     limit?: number;
   }): Promise<PaginatedKeysResponse> {
     const query = new URLSearchParams();
     if (params?.search) query.set('search', params.search);
     if (params?.nodeId) query.set('node_id', params.nodeId.toString());
+    if (params?.activity) query.set('activity', params.activity);
     if (params?.page) query.set('page', params.page.toString());
     if (params?.limit) query.set('limit', params.limit.toString());
 
@@ -699,7 +692,23 @@ const realApi = {
     return {
       ...data,
       records: Array.isArray(data?.records) ? data.records : [],
+      node_costs: Array.isArray(data?.node_costs) ? data.node_costs : [],
     };
+  },
+
+  async reviewBillingPayment(id: number, action: 'confirm' | 'reject'): Promise<void> {
+    const res = await fetch(`${API_BASE}/admin/billing/payments/${id}/review`, { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ action }) });
+    await handleResponse(res);
+  },
+
+  async recordBillingPayment(userId: number, amount: number, note: string): Promise<BillingRecord> {
+    const res = await fetch(`${API_BASE}/admin/billing/payments`, { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify({ user_id: userId, amount, note }) });
+    return handleResponse<BillingRecord>(res);
+  },
+
+  async setBillingNodeCost(id: number, monthlyCost: number): Promise<void> {
+    const res = await fetch(`${API_BASE}/admin/billing/nodes/${id}/cost`, { method: 'PUT', headers: getAuthHeaders(), body: JSON.stringify({ monthly_cost: monthlyCost }) });
+    await handleResponse(res);
   },
 
   async getBillingRequisites(): Promise<BillingRequisites> {

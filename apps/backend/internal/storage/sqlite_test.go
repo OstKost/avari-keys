@@ -285,7 +285,7 @@ func TestBillingStorage(t *testing.T) {
 	}
 
 	// 3. Record payment ("Оплачено")
-	rec, err := store.RecordPayment(ctx, user.ID, user.Username, 0, "Оплачено за сентябрь")
+	rec, err := store.RecordPayment(ctx, user.ID, user.Username, 200, "Оплачено за сентябрь")
 	if err != nil {
 		t.Fatalf("failed to record payment: %v", err)
 	}
@@ -1085,5 +1085,3 @@ func TestNodePortProfileStorage(t *testing.T) {
 		t.Fatalf("unexpected public nodes output: %+v", publicNodes)
 	}
 }
-
-

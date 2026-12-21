@@ -1,8 +1,8 @@
 import { useState, useEffect, lazy, Suspense } from 'react';
-import { Key, Server, Users, LogOut, Plus, AlertCircle, Sparkles, ShieldCheck, ShieldAlert, User as UserIcon, ScrollText, Radio, CreditCard, Settings, Newspaper, Send, Smartphone } from 'lucide-react';
+import { Key, Server, Users, LogOut, Plus, AlertCircle, Sparkles, ShieldCheck, ShieldAlert, User as UserIcon, ScrollText, Radio, CreditCard, Settings, Newspaper, Smartphone } from 'lucide-react';
 import { api, isMockMode, setMockMode, setUnauthorizedHandler } from './api/client';
 import { KeyNameConflictError } from './utils/keyNames';
-import { User, NodePublic, ClientConfigSummary, ClientConfigDetail, BillingStatus, NewsItem, TelegramProxyInfo, ProtocolType } from './types';
+import { User, NodePublic, ClientConfigSummary, ClientConfigDetail, BillingStatus, NewsItem, ProtocolType } from './types';
 import { AuthModal } from './components/AuthModal';
 import { ConfirmModal } from './components/ConfirmModal';
 import { useToast } from './context/ToastContext';
@@ -21,7 +21,6 @@ const TelegramMiniApp = lazy(() => import('./components/TelegramMiniApp').then((
 const KeyModal = lazy(() => import('./components/KeyModal').then((m) => ({ default: m.KeyModal })));
 const CreateKeyModal = lazy(() => import('./components/CreateKeyModal').then((m) => ({ default: m.CreateKeyModal })));
 const CreateKeyPage = lazy(() => import('./components/CreateKeyPage').then((m) => ({ default: m.CreateKeyPage })));
-const TelegramProxyModal = lazy(() => import('./components/TelegramProxyModal').then((m) => ({ default: m.TelegramProxyModal })));
 const BillingReminderModal = lazy(() => import('./components/BillingReminderModal').then((m) => ({ default: m.BillingReminderModal })));
 
 // Lazy-loaded tab views
@@ -119,8 +118,6 @@ export default function App() {
   // Modals
   const [viewingKey, setViewingKey] = useState<ClientConfigDetail | null>(null);
   const [showCreateModal, setShowCreateModal] = useState(false);
-  const [showTelegramProxyModal, setShowTelegramProxyModal] = useState(false);
-  const [telegramProxies, setTelegramProxies] = useState<TelegramProxyInfo[]>([]);
   const [keyToDelete, setKeyToDelete] = useState<ClientConfigSummary | null>(null);
   const [deletingKey, setDeletingKey] = useState(false);
 
@@ -322,16 +319,6 @@ export default function App() {
       localStorage.removeItem('avari_active_tab');
     } catch {}
     toast.info('Вы успешно вышли из системы');
-  };
-
-  const handleOpenTelegramProxies = async () => {
-    try {
-      const data = await api.getTelegramProxies();
-      setTelegramProxies(data);
-      setShowTelegramProxyModal(true);
-    } catch (err: any) {
-      toast.error('Не удалось загрузить данные прокси Telegram');
-    }
   };
 
   const handleCreateKey = async (nodeId: number, deviceName: string, psk: boolean, protocol?: ProtocolType, routeBlockedResources = false) => {
@@ -708,15 +695,6 @@ export default function App() {
 
                 <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto shrink-0">
                   <button
-                    onClick={handleOpenTelegramProxies}
-                    className="flex items-center justify-center space-x-2 bg-[#102833] hover:bg-[#1C3945] text-[#2AABEE] border border-[#2AABEE]/40 hover:border-[#2AABEE] font-bold text-xs sm:text-sm uppercase tracking-wider font-mono px-4 py-3 rounded-xl shadow-md transition-all duration-200 cursor-pointer"
-                    title="Подключить прокси для Telegram в 1 клик"
-                  >
-                    <Send className="w-4 h-4" />
-                    <span>Telegram Прокси</span>
-                  </button>
-
-                  <button
                     onClick={handleOpenCreateModal}
                     disabled={(nodes || []).length === 0}
                     className="flex items-center justify-center space-x-2 bg-gradient-to-r from-[#F0D48D] via-[#D9B96E] to-[#A98A48] hover:from-[#F0D48D] hover:to-[#D9B96E] text-[#06141B] font-bold text-xs sm:text-sm uppercase tracking-wider font-mono px-5 py-3 rounded-xl shadow-lg shadow-[#D9B96E]/20 hover:shadow-[#D9B96E]/40 disabled:opacity-50 transition-all duration-300 cursor-pointer"
@@ -908,7 +886,7 @@ export default function App() {
             {activeTab === 'all-keys' && <AdminAllKeys />}
             {activeTab === 'logs' && <AdminAuditLogs />}
             {activeTab === 'settings' && <AdminSettings />}
-            {activeTab === 'billing' && <BillingPage currentUser={currentUser} />}
+            {activeTab === 'billing' && <BillingPage currentUser={currentUser} onStatusChange={setBillingStatus} />}
             {activeTab === 'profile' && <UserProfile user={currentUser} onUserUpdated={(u) => setCurrentUser(u)} />}
           </Suspense>
           </div>
@@ -927,23 +905,11 @@ export default function App() {
             onCreate={handleCreateKey}
           />
         )}
-        {showTelegramProxyModal && (
-          <TelegramProxyModal
-            proxies={telegramProxies}
-            onClose={() => setShowTelegramProxyModal(false)}
-          />
-        )}
         {billingStatus?.is_due && !dismissedReminder && (
           <BillingReminderModal
             daysRemaining={billingStatus.days_remaining}
             recommendedAmount={billingStatus.recommended_amount}
             keyCount={billingStatus.key_count}
-            onPay={async (note) => {
-              const updated = await api.payDues(0, note);
-              setBillingStatus(updated);
-              setDismissedReminder(true);
-              toast.success('Оплата взноса успешно зафиксирована!');
-            }}
             onSnooze={async (days) => {
               const updated = await api.snoozeReminder(days || 1);
               setBillingStatus(updated);

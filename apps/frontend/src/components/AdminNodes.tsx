@@ -43,15 +43,16 @@ import { NodeAPIStatus, ServerChecksChips, ServerChecksExpanded, parseServerChec
 
 const STORAGE_VIEW_KEY = 'avari_nodes_view_mode';
 
-function NodeHealthBadge({ label, status }: { label: string; status?: AdminNode['server_status'] }) {
+function NodeHealthBadge({ label, status, disabled }: { label: string; status?: AdminNode['server_status']; disabled?: boolean }) {
   const stale = !!status?.checked_at && Date.now() - new Date(status.checked_at).getTime() > 180_000;
-  const state = stale ? 'yellow' : (status?.state || 'unknown');
-  const reason = stale ? 'Результат проверки устарел' : status?.reason;
+  const state = disabled ? 'disabled' : stale ? 'yellow' : (status?.state || 'unknown');
+  const reason = disabled ? 'Сервер отключён и исключён из выдачи ключей и уведомлений' : stale ? 'Результат проверки устарел' : status?.reason;
   const colors = {
     green: 'text-emerald-400 bg-emerald-950/70 border border-emerald-700/40',
     yellow: 'text-amber-300 bg-amber-950/70 border border-amber-700/40',
     red: 'text-rose-400 bg-rose-950/70 border border-rose-700/40',
     blocked: 'text-amber-300 bg-rose-950/80 border border-rose-500/50',
+    disabled: 'text-slate-300 bg-slate-900/80 border border-slate-600/60',
     unknown: 'text-slate-400 bg-slate-900/70 border border-slate-700/40',
   };
   const dotColors = {
@@ -59,6 +60,7 @@ function NodeHealthBadge({ label, status }: { label: string; status?: AdminNode[
     yellow: 'bg-amber-400 animate-pulse',
     red: 'bg-rose-400 animate-pulse',
     blocked: 'bg-rose-400',
+    disabled: 'bg-slate-500',
     unknown: 'bg-slate-400',
   };
   const labels = {
@@ -66,10 +68,12 @@ function NodeHealthBadge({ label, status }: { label: string; status?: AdminNode[
     yellow: 'Замечания',
     red: 'Недоступен',
     blocked: 'Заблокирован',
+    disabled: 'Отключён',
     unknown: 'Нет данных',
   };
-  const checked =
-    status?.checked_at && !status.checked_at.startsWith('0001-')
+  const checked = disabled
+    ? ''
+    : status?.checked_at && !status.checked_at.startsWith('0001-')
       ? new Date(status.checked_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
       : '';
 
@@ -106,7 +110,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
 
   // Search & Filter state
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'issues' | 'blocked' | 'cascade' | 'direct' | 'pro'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'online' | 'issues' | 'blocked' | 'disabled' | 'cascade' | 'direct' | 'pro'>('all');
 
   // Telegram status state
   const [telegramStatus, setTelegramStatus] = useState<TelegramStatusResponse | null>(null);
@@ -145,6 +149,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
   const [editHasHysteria, setEditHasHysteria] = useState(false);
   const [editHasMieru, setEditHasMieru] = useState(false);
   const [editHasVless, setEditHasVless] = useState(false);
+  const [editIsActive, setEditIsActive] = useState(true);
   const [editPortProfile, setEditPortProfile] = useState<'stealth_quic' | 'classic_awg' | 'custom'>('classic_awg');
   const [editAwgPort, setEditAwgPort] = useState<number>(443);
   const [editHysteriaPort, setEditHysteriaPort] = useState<number>(8443);
@@ -178,7 +183,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
     let alive = true;
     const refresh = () => {
       if (document.hidden) return;
-      nodes.filter(n => n.type === 'cascade').forEach(async n => {
+      nodes.filter(n => n.is_active !== false && n.type === 'cascade').forEach(async n => {
         try {
           const status = await api.getNodeEgress(n.id);
           if (alive) setEgressByNode(prev => ({ ...prev, [n.id]: status }));
@@ -284,8 +289,9 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
       setNodes(safeData);
       if (tg) setTelegramStatus(tg);
       if (showSpin) {
-        const onlineCount = safeData.filter((n) => n.online).length;
-        toast.success(`Health Check завершен: доступно ${onlineCount} из ${safeData.length} серверов`);
+        const activeData = safeData.filter((n) => n.is_active !== false);
+        const onlineCount = activeData.filter((n) => n.online).length;
+        toast.success(`Health Check завершен: доступно ${onlineCount} из ${activeData.length} серверов`);
       }
     } catch (err: any) {
       toast.error(err.message || 'Ошибка загрузки серверов');
@@ -371,6 +377,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
     setEditHasHysteria(Boolean(node.has_hysteria));
     setEditHasMieru(Boolean(node.has_mieru));
     setEditHasVless(Boolean(node.has_vless));
+    setEditIsActive(node.is_active !== false);
     setEditPortProfile(node.port_profile || 'classic_awg');
     setEditAwgPort(node.awg_port || (node.port_profile === 'stealth_quic' ? 51820 : 443));
     setEditHysteriaPort(node.hysteria_port || (node.port_profile === 'stealth_quic' ? 443 : 8443));
@@ -390,6 +397,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
     const updatedBackup = editIsBackup;
     const updatedHysteria = editHasHysteria;
     const updatedMieru = editHasMieru;
+    const updatedActive = editIsActive;
     const updatedPortProfile = editPortProfile;
     const updatedAwgPort = editAwgPort;
     const updatedHysteriaPort = editHysteriaPort;
@@ -410,6 +418,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
               has_hysteria: updatedHysteria,
               has_mieru: updatedMieru,
               has_vless: editType === "direct" && editHasVless,
+              is_active: updatedActive,
               port_profile: updatedPortProfile,
               awg_port: updatedAwgPort,
               hysteria_port: updatedHysteriaPort,
@@ -431,6 +440,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
         hasHysteria: updatedHysteria,
         hasMieru: updatedMieru,
         hasVless: editType === "direct" && editHasVless,
+        isActive: updatedActive,
         countryCode: updatedCountry,
         providerUrl: updatedProvider,
         portProfile: updatedPortProfile,
@@ -559,9 +569,11 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
 
   // Metrics computation
   const metrics = useMemo(() => {
-    const total = nodes.length;
-    const online = nodes.filter((n) => n.online).length;
-    const issues = nodes.filter(
+    const active = nodes.filter((n) => n.is_active !== false);
+    const total = active.length;
+    const disabled = nodes.length - active.length;
+    const online = active.filter((n) => n.online).length;
+    const issues = active.filter(
       (n) =>
         !n.online ||
         n.server_status?.state === 'yellow' ||
@@ -569,11 +581,11 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
         n.network_status?.state === 'yellow' ||
         n.network_status?.state === 'red'
     ).length;
-    const blocked = nodes.filter((n) => n.is_blocked || n.server_status?.state === 'blocked').length;
-    const cascades = nodes.filter((n) => n.type === 'cascade').length;
-    const directs = nodes.filter((n) => n.type === 'direct').length;
-    const pro = nodes.filter((n) => n.is_backup).length;
-    return { total, online, issues, blocked, cascades, directs, pro };
+    const blocked = active.filter((n) => n.is_blocked || n.server_status?.state === 'blocked').length;
+    const cascades = active.filter((n) => n.type === 'cascade').length;
+    const directs = active.filter((n) => n.type === 'direct').length;
+    const pro = active.filter((n) => n.is_backup).length;
+    return { total, disabled, online, issues, blocked, cascades, directs, pro };
   }, [nodes]);
 
   // Filtered and searched nodes list
@@ -581,8 +593,9 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
     return nodes.filter((node) => {
       // 1. Status Filter
       if (statusFilter === 'online') {
-        if (!node.online) return false;
+        if (node.is_active === false || !node.online) return false;
       } else if (statusFilter === 'issues') {
+        if (node.is_active === false) return false;
         const isProblem =
           !node.online ||
           node.server_status?.state === 'yellow' ||
@@ -591,7 +604,9 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
           node.network_status?.state === 'red';
         if (!isProblem) return false;
       } else if (statusFilter === 'blocked') {
-        if (!node.is_blocked && node.server_status?.state !== 'blocked') return false;
+        if (node.is_active === false || (!node.is_blocked && node.server_status?.state !== 'blocked')) return false;
+      } else if (statusFilter === 'disabled') {
+        if (node.is_active !== false) return false;
       } else if (statusFilter === 'cascade') {
         if (node.type !== 'cascade') return false;
       } else if (statusFilter === 'direct') {
@@ -674,7 +689,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
       </div>
 
       {/* Metrics Overview Ribbon */}
-      <div className={`grid grid-cols-2 sm:grid-cols-3 ${metrics.blocked > 0 ? 'lg:grid-cols-7' : 'lg:grid-cols-6'} gap-3`}>
+      <div className={`grid grid-cols-2 sm:grid-cols-3 ${metrics.blocked > 0 && metrics.disabled > 0 ? 'lg:grid-cols-8' : metrics.blocked > 0 || metrics.disabled > 0 ? 'lg:grid-cols-7' : 'lg:grid-cols-6'} gap-3`}>
         {/* Metric 1: Total */}
         <button
           onClick={() => setStatusFilter('all')}
@@ -712,6 +727,27 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
           </div>
           <div className="text-[11px] text-[#718187] font-mono mt-0.5">Доступны</div>
         </button>
+
+        {/* Disabled (Conditional) */}
+        {metrics.disabled > 0 && (
+          <button
+            onClick={() => setStatusFilter('disabled')}
+            className={`p-3.5 rounded-2xl border text-left transition-all duration-200 cursor-pointer ${
+              statusFilter === 'disabled'
+                ? 'bg-[#102833] border-slate-500 shadow-md shadow-slate-500/10'
+                : 'bg-[#0D222C]/80 border-slate-700/70 hover:border-slate-500/70 hover:bg-[#102833]/50'
+            }`}
+          >
+            <div className="flex items-center justify-between text-xs font-mono text-slate-300 uppercase tracking-wider">
+              <span>Отключены</span>
+              <span className="w-2 h-2 rounded-full bg-slate-500" />
+            </div>
+            <div className="text-xl sm:text-2xl font-bold font-mono text-slate-300 mt-1">
+              {metrics.disabled}
+            </div>
+            <div className="text-[11px] text-[#718187] font-mono mt-0.5">Вне кластера</div>
+          </button>
+        )}
 
         {/* Metric 3: Issues */}
         <button
@@ -1015,16 +1051,19 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
               currentEgress?.active_interface ||
               'Выход недоступен';
             const isExpanded = Boolean(expandedNodes[node.id]);
+            const isDisabled = node.is_active === false;
 
             return (
               <div
                 key={node.id}
-                className="bg-[#0D222C]/90 border border-[#1C3945] hover:border-[#D9B96E]/40 rounded-3xl p-5 shadow-xl transition-all duration-200 flex flex-col justify-between group relative overflow-hidden"
+                className={`bg-[#0D222C]/90 border border-[#1C3945] hover:border-[#D9B96E]/40 rounded-3xl p-5 shadow-xl transition-all duration-200 flex flex-col justify-between group relative overflow-hidden ${isDisabled ? 'opacity-75' : ''}`}
               >
                 {/* Status Accent Bar at top edge */}
                 <div
                   className={`absolute top-0 left-0 right-0 h-1 ${
-                    node.is_blocked || node.server_status?.state === 'blocked'
+                    isDisabled
+                      ? 'bg-slate-600'
+                      : node.is_blocked || node.server_status?.state === 'blocked'
                       ? 'bg-rose-500'
                       : !node.online
                       ? 'bg-rose-500'
@@ -1064,16 +1103,20 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                         </span>
                       )}
 
-                      <Tooltip content={node.online ? 'Узел в сети (Online)' : 'Внимание: узел недоступен (Offline)'}>
+                      <Tooltip content={isDisabled ? 'Сервер отключён' : node.online ? 'Узел в сети (Online)' : 'Внимание: узел недоступен (Offline)'}>
                         <div
                           className={`inline-flex items-center justify-center p-1.5 rounded-full border transition cursor-help shrink-0 ${
-                            node.online
+                            isDisabled
+                              ? 'bg-slate-900/80 border-slate-600/70'
+                              : node.online
                               ? 'bg-emerald-950/60 border-emerald-700/50 hover:border-emerald-500'
                               : 'bg-rose-950/80 border-rose-600/70 hover:border-rose-400'
                           }`}
                         >
                           <span className="relative flex h-3.5 w-3.5 items-center justify-center">
-                            {node.online ? (
+                            {isDisabled ? (
+                              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-slate-500" />
+                            ) : node.online ? (
                               <>
                                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-40 duration-1000" />
                                 <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-400 animate-beacon-green" />
@@ -1143,6 +1186,14 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
 
                   {/* Feature & Protocol Badges */}
                   <div className="flex items-center flex-wrap gap-1.5">
+                    {isDisabled && (
+                      <span
+                        className="inline-flex items-center space-x-1 bg-slate-900/80 text-slate-300 border border-slate-600/60 text-[11px] font-mono px-2 py-0.5 rounded-full font-bold shadow-sm whitespace-nowrap shrink-0"
+                        title="Сервер отключён: скрыт из интерфейса и не участвует в мониторинге и уведомлениях"
+                      >
+                        <span>Отключён</span>
+                      </span>
+                    )}
                     {node.is_blocked && (
                       <Tooltip content="Прямой доступ к IP заблокирован из РФ. Опрос снятия каждые 15 минут.">
                         <span
@@ -1248,9 +1299,9 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
 
                   {/* Health Badges Mini-Grid */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                    <NodeHealthBadge label="Сервер" status={node.server_status} />
-                    <NodeHealthBadge label="Сеть" status={node.network_status} />
-                    <NodeAPIStatus status={node.api_status} />
+                    <NodeHealthBadge label="Сервер" status={node.server_status} disabled={isDisabled} />
+                    <NodeHealthBadge label="Сеть" status={node.network_status} disabled={isDisabled} />
+                    <NodeAPIStatus status={node.api_status} disabled={isDisabled} />
                   </div>
 
                   {/* Detailed Checks, Hosts & Ports Block */}
@@ -1399,9 +1450,10 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                   currentEgress?.active_interface ||
                   'Выход недоступен';
                 const isExpanded = Boolean(expandedNodes[node.id]);
+                const isDisabled = node.is_active === false;
 
                 return (
-                  <tr key={node.id} className="hover:bg-[#102833]/40 transition duration-150">
+                  <tr key={node.id} className={`hover:bg-[#102833]/40 transition duration-150 ${isDisabled ? 'opacity-70' : ''}`}>
                     {/* Server Name & ID */}
                     <td className="px-5 py-4">
                       <div className="flex items-center space-x-3">
@@ -1427,6 +1479,11 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                             <span className="truncate max-w-[150px]" title={node.api_url}>
                               {node.api_url.replace(/^https?:\/\//, '')}
                             </span>
+                            {isDisabled && (
+                              <span className="text-[10px] font-mono font-bold text-slate-300 bg-slate-900/80 px-1.5 py-0.5 rounded border border-slate-600/60">
+                                Отключён
+                              </span>
+                            )}
                             {node.is_blocked && (
                               <span className="text-[10px] font-mono font-bold text-amber-300 bg-rose-950/80 px-1.5 py-0.5 rounded border border-rose-500/50">
                                 🚫 Заблокирован
@@ -1556,10 +1613,10 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                         </div>
 
                         <div className="flex items-center space-x-2">
-                          <NodeHealthBadge label="Сервер" status={node.server_status} />
-                          <NodeHealthBadge label="Сеть" status={node.network_status} />
+                          <NodeHealthBadge label="Сервер" status={node.server_status} disabled={isDisabled} />
+                          <NodeHealthBadge label="Сеть" status={node.network_status} disabled={isDisabled} />
                         </div>
-                        <NodeAPIStatus status={node.api_status} />
+                        <NodeAPIStatus status={node.api_status} disabled={isDisabled} />
 
                         <div className="pt-1.5 space-y-1">
                           <div className="flex items-center justify-between gap-2">
@@ -2265,6 +2322,31 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
 
               {/* Checkboxes */}
               <div className="space-y-2.5 pt-1">
+                <div
+                  onClick={() => setEditIsActive(!editIsActive)}
+                  className={`p-3 rounded-xl border cursor-pointer transition ${
+                    editIsActive ? 'border-emerald-500 bg-emerald-950/20' : 'border-slate-600 bg-slate-950/40'
+                  }`}
+                >
+                  <div className="flex items-center space-x-2.5">
+                    <input
+                      type="checkbox"
+                      checked={editIsActive}
+                      onChange={(e) => setEditIsActive(e.target.checked)}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-4 h-4 text-emerald-400 accent-emerald-500"
+                    />
+                    <div>
+                      <span className="font-semibold text-xs sm:text-sm text-[#F2F0E8]">
+                        Сервер активен (участвует в интерфейсе, мониторинге и уведомлениях)
+                      </span>
+                      <div className="text-[11px] text-[#A8B4B7] mt-0.5">
+                        Снимите флажок, чтобы скрыть сервер из интерфейса и отключить все оповещения по нему.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
                 <div
                   onClick={() => setEditIsMobileOptimized(!editIsMobileOptimized)}
                   className={`p-3 rounded-xl border cursor-pointer transition ${

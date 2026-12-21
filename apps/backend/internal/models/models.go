@@ -256,6 +256,7 @@ type UpdateNodeRequest struct {
 	HysteriaPort        int      `json:"hysteria_port,omitempty"`
 	AutoFailoverEnabled *bool    `json:"auto_failover_enabled,omitempty"`
 	FailoverPriority    []string `json:"failover_priority,omitempty"`
+	IsActive            *bool    `json:"is_active,omitempty"`
 }
 
 type NodeFailoverSettingsRequest struct {
@@ -310,28 +311,41 @@ type BillingRecord struct {
 	Amount      float64   `json:"amount"`
 	Currency    string    `json:"currency"`
 	PeriodMonth string    `json:"period_month"` // e.g. "2026-09"
-	Status      string    `json:"status"`       // "confirmed", "pending"
+	Status      string    `json:"status"`       // "confirmed", "pending", "rejected"
 	Note        string    `json:"note"`
 	CreatedAt   time.Time `json:"created_at"`
 }
 
 // BillingStatusResponse represents current user's dues state and reminder countdown.
 type BillingStatusResponse struct {
-	IsDue             bool            `json:"is_due"`
-	IsPro             bool            `json:"is_pro"`
-	DaysRemaining     int             `json:"days_remaining"`
-	NextDueAt         time.Time       `json:"next_due_at"`
-	LastPaidAt        *time.Time      `json:"last_paid_at,omitempty"`
-	SnoozedUntil      *time.Time      `json:"snoozed_until,omitempty"`
-	Status            string          `json:"status"` // "paid", "due", "snoozed"
-	KeyCount          int             `json:"key_count"`
-	RecommendedAmount float64         `json:"recommended_amount"`
-	History           []BillingRecord `json:"history"`
+	IsDue             bool              `json:"is_due"`
+	IsPro             bool              `json:"is_pro"`
+	DaysRemaining     int               `json:"days_remaining"`
+	NextDueAt         time.Time         `json:"next_due_at"`
+	LastPaidAt        *time.Time        `json:"last_paid_at,omitempty"`
+	SnoozedUntil      *time.Time        `json:"snoozed_until,omitempty"`
+	Status            string            `json:"status"` // "paid", "due", "snoozed", "pending"
+	KeyCount          int               `json:"key_count"`
+	RecommendedAmount float64           `json:"recommended_amount"`
+	Collection        BillingCollection `json:"collection"`
+	History           []BillingRecord   `json:"history"`
 }
 
-// PayDuesRequest DTO for confirming dues payment.
+type BillingCollection struct {
+	Month     string  `json:"month"`
+	Collected float64 `json:"collected"`
+	Target    float64 `json:"target"`
+}
+
+type BillingNodeCost struct {
+	ID          int64   `json:"id"`
+	Name        string  `json:"name"`
+	MonthlyCost float64 `json:"monthly_cost"`
+}
+
+// PayDuesRequest submits a positive amount for administrator review.
 type PayDuesRequest struct {
-	Amount float64 `json:"amount,omitempty"`
+	Amount float64 `json:"amount"`
 	Note   string  `json:"note,omitempty"`
 }
 
@@ -342,10 +356,11 @@ type SnoozeDuesRequest struct {
 
 // AdminBillingSummaryResponse for admin billing overview.
 type AdminBillingSummaryResponse struct {
-	TotalPayments int             `json:"total_payments"`
-	UsersDueCount int             `json:"users_due_count"`
-	TotalUsers    int             `json:"total_users"`
-	Records       []BillingRecord `json:"records"`
+	TotalPayments int               `json:"total_payments"`
+	UsersDueCount int               `json:"users_due_count"`
+	TotalUsers    int               `json:"total_users"`
+	Records       []BillingRecord   `json:"records"`
+	NodeCosts     []BillingNodeCost `json:"node_costs"`
 }
 
 // AuditLog represents a single action performed in the system.

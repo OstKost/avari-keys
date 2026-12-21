@@ -685,6 +685,9 @@ func (b *Bot) handleBillingCommand(ctx context.Context, chatID int64) {
 	if status.IsDue {
 		statusEmoji = "🔴"
 		statusText = "Требуется взнос"
+	} else if status.Status == "pending" {
+		statusEmoji = "🟡"
+		statusText = "На проверке у администратора"
 	} else if status.Status == "snoozed" {
 		statusEmoji = "🟡"
 		statusText = "Отложено"
@@ -694,6 +697,13 @@ func (b *Bot) handleBillingCommand(ctx context.Context, chatID int64) {
 	if status.IsDue || status.DaysRemaining <= 0 {
 		dueText = fmt.Sprintf("<b>Срок наступил (%s)</b>", status.NextDueAt.Format("02.01.2006"))
 	}
+	if status.Status == "pending" {
+		dueText = "<b>Заявка на проверке, напоминания приостановлены</b>"
+	}
+	collectionText := fmt.Sprintf("%.2f ₽ · цель не задана", status.Collection.Collected)
+	if status.Collection.Target > 0 {
+		collectionText = fmt.Sprintf("%.2f ₽ из %.2f ₽", status.Collection.Collected, status.Collection.Target)
+	}
 
 	msg := fmt.Sprintf(
 		"💳 <b>Статус взносов Avari Keys</b>\n"+
@@ -701,13 +711,14 @@ func (b *Bot) handleBillingCommand(ctx context.Context, chatID int64) {
 			"Статус: %s <b>%s</b>\n"+
 			"🔑 Активных VPN-ключей: <b>%d</b>\n"+
 			"💰 Рекомендуемый взнос: <b>%.0f ₽ / мес</b>\n"+
-			"<i>(Базовый тариф: 200 ₽ за 3 ключа + 30 ₽ за каждый доп. ключ)</i>\n\n"+
+			"<i>Расчёт зависит от тарифа и числа ключей.</i>\n\n"+
+			"📊 Общий сбор за %s: <b>%s</b>\n\n"+
 			"⏳ Срок взноса: %s\n\n"+
 			"📱 <b>Реквизиты для перевода (СБП):</b>\n"+
 			"├ Телефон: <code>%s</code>\n"+
 			"└ Банк: <b>%s</b>\n\n"+
 			"<i>Сумма взноса является добровольной и ориентировочной. Спасибо за поддержку сети! ✨</i>",
-		statusEmoji, statusText, status.KeyCount, status.RecommendedAmount, dueText, phone, bank,
+		statusEmoji, statusText, status.KeyCount, status.RecommendedAmount, status.Collection.Month, collectionText, dueText, phone, bank,
 	)
 
 	var markup any
@@ -732,6 +743,11 @@ func (b *Bot) handleStatusCommand(ctx context.Context, chatID int64) {
 	nodes, err := b.nodeLister(ctx)
 	if err != nil {
 		_ = b.SendMessage(chatID, fmt.Sprintf("⚠️ Ошибка получения статуса узлов: %v", err), "")
+		return
+	}
+	nodes = activeNodes(nodes)
+	if len(nodes) == 0 {
+		_ = b.SendMessage(chatID, "📊 Нет активных серверов Avari Keys.", "")
 		return
 	}
 
@@ -772,6 +788,16 @@ func (b *Bot) handleStatusCommand(ctx context.Context, chatID int64) {
 	_ = b.SendMessage(chatID, sb.String(), "HTML")
 }
 
+func activeNodes(nodes []models.NodeWithStatus) []models.NodeWithStatus {
+	active := make([]models.NodeWithStatus, 0, len(nodes))
+	for _, n := range nodes {
+		if n.IsActive {
+			active = append(active, n)
+		}
+	}
+	return active
+}
+
 func (b *Bot) handleNodesCommand(ctx context.Context, chatID int64) {
 	if b.nodeLister == nil {
 		_ = b.SendMessage(chatID, "⚠️ Данные узлов недоступны.", "")
@@ -781,6 +807,11 @@ func (b *Bot) handleNodesCommand(ctx context.Context, chatID int64) {
 	nodes, err := b.nodeLister(ctx)
 	if err != nil {
 		_ = b.SendMessage(chatID, fmt.Sprintf("⚠️ Ошибка: %v", err), "")
+		return
+	}
+	nodes = activeNodes(nodes)
+	if len(nodes) == 0 {
+		_ = b.SendMessage(chatID, "🌐 Нет активных серверов Avari Keys.", "")
 		return
 	}
 
@@ -852,88 +883,11 @@ func (b *Bot) handleCallbackQuery(ctx context.Context, cb *TGCallbackQuery) {
 	case strings.HasPrefix(cb.Data, "paid_dues:"):
 		idStr := strings.TrimPrefix(cb.Data, "paid_dues:")
 		targetUserID, err := strconv.ParseInt(idStr, 10, 64)
-		if err != nil {
-			_ = b.AnswerCallbackQuery(cb.ID, "Некорректный ID пользователя", true)
+		if err != nil || currentChat == nil || currentChat.UserID == nil || *currentChat.UserID != targetUserID {
+			_ = b.AnswerCallbackQuery(cb.ID, "⛔ Действие доступно только владельцу аккаунта", true)
 			return
 		}
-
-		if b.storage == nil {
-			_ = b.AnswerCallbackQuery(cb.ID, "База данных недоступна", true)
-			return
-		}
-
-		// Security check: caller must be the account owner or an admin
-		isOwner := currentChat != nil && currentChat.UserID != nil && *currentChat.UserID == targetUserID
-		if !isOwner && !isAdmin {
-			_ = b.AnswerCallbackQuery(cb.ID, "⛔ Это действие доступно только владельцу аккаунта", true)
-			return
-		}
-
-		user, err := b.storage.GetUserByID(ctx, targetUserID)
-		if err != nil || user == nil {
-			_ = b.AnswerCallbackQuery(cb.ID, "Пользователь не найден", true)
-			return
-		}
-
-		st, sErr := b.storage.GetBillingStatus(ctx, targetUserID)
-		amount := 200.0
-		if sErr == nil && st != nil && st.RecommendedAmount > 0 {
-			amount = st.RecommendedAmount
-		}
-
-		callerName := cb.From.Username
-		if callerName == "" {
-			callerName = cb.From.FirstName
-		}
-		if callerName == "" {
-			callerName = fmt.Sprintf("ID#%d", cb.From.ID)
-		}
-
-		rec, err := b.storage.RecordPayment(ctx, targetUserID, user.Username, amount, fmt.Sprintf("Подтверждено через Telegram (@%s)", callerName))
-		if err != nil {
-			_ = b.AnswerCallbackQuery(cb.ID, fmt.Sprintf("Ошибка сохранения: %v", err), true)
-			return
-		}
-
-		_ = b.storage.CreateAuditLog(ctx, &models.AuditLog{
-			UserID:   &targetUserID,
-			Username: user.Username,
-			Action:   "payment_recorded_tg",
-			Category: models.CategoryBilling,
-			Details:  fmt.Sprintf("Пользователь «%s» подтвердил оплату кооперативного взноса (%.0f ₽, период %s) через Telegram (@%s)", user.Username, amount, rec.PeriodMonth, callerName),
-		})
-
-		_ = b.AnswerCallbackQuery(cb.ID, "✅ Оплата взноса успешно зафиксирована! Спасибо за поддержку сети! ✨", false)
-
-		if cb.Message != nil {
-			updatedText := fmt.Sprintf(
-				"🌿 <b>[Avari Keys] Кооперативный взнос</b>\n"+
-					"━━━━━━━━━━━━━━━━━━━━━\n"+
-					"Пользователь: <b>%s</b>\n"+
-					"Статус: 🟢 <b>Взнос подтвержден</b>\n"+
-					"💳 Сумма: <b>%.0f ₽</b>\n"+
-					"⏱ Дата: <b>%s</b>\n\n"+
-					"<i>Спасибо за поддержку серверной инфраструктуры Avari Keys! ✨</i>",
-				user.Username,
-				amount,
-				time.Now().Format("02.01.2006 15:04"),
-			)
-			_ = b.EditMessageText(cb.Message.Chat.ID, cb.Message.MessageID, updatedText, "HTML", InlineKeyboardMarkup{InlineKeyboard: [][]InlineKeyboardButton{}})
-		}
-
-		_ = b.BroadcastAlert(fmt.Sprintf(
-			"💳 <b>[Avari Keys] Поступление взноса</b>\n"+
-				"━━━━━━━━━━━━━━━━━━━━━\n"+
-				"Пользователь: <b>%s</b> (ID #%d)\n"+
-				"Сумма: <b>%.0f ₽</b>\n"+
-				"Способ: <b>Telegram (@%s)</b>\n"+
-				"Период: <b>%s</b>",
-			user.Username,
-			user.ID,
-			amount,
-			callerName,
-			rec.PeriodMonth,
-		))
+		_ = b.AnswerCallbackQuery(cb.ID, "Укажите сумму перевода на странице «Биллинг» в приложении. После проверки администратора взнос будет учтён.", true)
 
 	case strings.HasPrefix(cb.Data, "approve_user:"):
 		if !isAdmin {
@@ -1836,8 +1790,8 @@ func (b *Bot) BroadcastBillingReminders(ctx context.Context) error {
 			continue
 		}
 
-		// Send reminder if 3 days or less remaining or overdue
-		if st.IsDue || st.DaysRemaining <= 3 {
+		// A paid period and a pending review both suppress payment reminders.
+		if st.IsDue {
 			_ = b.SendBillingReminder(chat.ChatID, u.ID, u.Username, st.KeyCount, st.RecommendedAmount, st.DaysRemaining, reqs)
 		}
 	}

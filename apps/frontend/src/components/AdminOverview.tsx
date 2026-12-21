@@ -25,7 +25,7 @@ import { Loader } from './Loader';
 import { ConfirmModal } from './ConfirmModal';
 
 interface AdminOverviewProps {
-  onNavigateTab: (tab: 'overview' | 'nodes' | 'users' | 'all-keys' | 'logs' | 'settings' | 'news', nodeId?: number | null) => void;
+  onNavigateTab: (tab: 'overview' | 'nodes' | 'users' | 'all-keys' | 'logs' | 'settings' | 'news' | 'billing', nodeId?: number | null) => void;
   onRefreshGlobal?: () => void;
 }
 
@@ -46,7 +46,8 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
   const [switchingTarget, setSwitchingTarget] = useState<string | null>(null);
   const [switchingInProgress, setSwitchingInProgress] = useState(false);
 
-  const cascadeIngress = useMemo(() => nodes.find((n) => n.type === 'cascade'), [nodes]);
+  const activeNodes = useMemo(() => nodes.filter((n) => n.is_active !== false), [nodes]);
+  const cascadeIngress = useMemo(() => activeNodes.find((n) => n.type === 'cascade'), [activeNodes]);
 
   const loadData = async (silent = false) => {
     try {
@@ -90,13 +91,13 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
   // Pending Actions Counts
   const pendingUsers = useMemo(() => users.filter((u) => !u.is_active), [users]);
   const pwdResetUsers = useMemo(() => users.filter((u) => u.has_pending_password_reset), [users]);
-  const offlineNodes = useMemo(() => nodes.filter((n) => !n.online), [nodes]);
+  const offlineNodes = useMemo(() => activeNodes.filter((n) => !n.online), [activeNodes]);
   const dueUsersCount = billingSummary?.users_due_count || 0;
 
   const totalActionsCount = pendingUsers.length + pwdResetUsers.length + offlineNodes.length;
 
   // Direct nodes
-  const directNodes = useMemo(() => nodes.filter((n) => n.type === 'direct'), [nodes]);
+  const directNodes = useMemo(() => activeNodes.filter((n) => n.type === 'direct'), [activeNodes]);
 
   // Active Egress Node info
   const activeEgress = useMemo(() => {
@@ -577,7 +578,7 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
           </div>
           <div className="flex items-baseline space-x-2">
             <span className="text-3xl font-bold font-mono text-[#F2F0E8] whitespace-nowrap">
-              {nodes.filter((n) => n.online).length} / {nodes.length}
+              {activeNodes.filter((n) => n.online).length} / {activeNodes.length}
             </span>
             <span className="text-xs text-[#A8B4B7] whitespace-nowrap">онлайн</span>
           </div>
@@ -589,16 +590,16 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
 
         {/* KPI 4: Financial Balance & Dues */}
         <div
-          onClick={() => onNavigateTab('users')}
+          onClick={() => onNavigateTab('billing')}
           className="p-5 rounded-2xl bg-[#06141B]/80 border border-[#1C3945] hover:border-[#D9B96E]/50 transition duration-200 cursor-pointer shadow-lg group"
         >
           <div className="flex items-center justify-between mb-3">
-            <span className="text-xs font-mono uppercase tracking-wider text-[#A8B4B7]">Фонд кластера</span>
+            <span className="text-xs font-mono uppercase tracking-wider text-[#A8B4B7]">Подтверждённые взносы</span>
             <CreditCard className="w-4 h-4 text-[#D9B96E] group-hover:scale-110 transition-transform" />
           </div>
           <div className="flex items-baseline space-x-2">
             <span className="text-3xl font-bold font-mono text-emerald-400">
-              {billingSummary?.total_payments ? `${billingSummary.total_payments} ₽` : 'Порядок'}
+              {billingSummary?.total_payments ?? 0}
             </span>
             <span className="text-xs text-[#A8B4B7]">взносов</span>
           </div>
@@ -606,7 +607,7 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
             <span className={dueUsersCount > 0 ? 'text-amber-400' : 'text-emerald-400'}>
               {dueUsersCount > 0 ? `${dueUsersCount} к оплате` : 'Все оплачено'}
             </span>
-            <span className="text-[#A8B4B7]">300+50 ₽/мес</span>
+            <span className="text-[#A8B4B7]">{billingSummary?.records.filter((record) => record.status === 'pending').length ?? 0} на проверке</span>
           </div>
         </div>
       </div>

@@ -119,18 +119,8 @@ export interface NodeDetailResponse extends AdminNode {
 
 export type ProtocolType = 'awg' | 'hysteria2' | 'mieru' | 'vless';
 
-export interface TelegramProxyInfo {
-  id: string;
-  name: string;
-  country_code: string;
-  server: string;
-  port: number;
-  secret: string;
-  link: string;
-  status: string;
-}
-
 export interface ClientConfigSummary {
+  last_handshake_epoch?: number;
   id: number;
   user_id: number;
   username?: string;
@@ -315,7 +305,7 @@ export interface BillingRecord {
   amount: number;
   currency: string;
   period_month: string;
-  status: 'confirmed' | 'pending';
+  status: 'confirmed' | 'pending' | 'rejected';
   note?: string;
   created_at: string;
 }
@@ -326,10 +316,11 @@ export interface BillingStatus {
   next_due_at: string;
   last_paid_at?: string;
   snoozed_until?: string;
-  status: 'paid' | 'due' | 'snoozed';
+  status: 'paid' | 'due' | 'snoozed' | 'pending';
   is_pro?: boolean;
   key_count?: number;
   recommended_amount?: number;
+  collection: { month: string; collected: number; target: number };
   history: BillingRecord[];
 }
 
@@ -338,6 +329,7 @@ export interface AdminBillingSummary {
   users_due_count: number;
   total_users: number;
   records: BillingRecord[];
+  node_costs: { id: number; name: string; monthly_cost: number }[];
 }
 
 export interface BillingRequisites {

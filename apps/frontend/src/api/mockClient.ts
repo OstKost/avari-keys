@@ -24,7 +24,6 @@ import {
   NewsItem,
   CreateNewsPayload,
   UpdateNewsPayload,
-  TelegramProxyInfo,
   ProtocolType,
   TelegramMiniAppAuthResponse,
   UpdateMode,
@@ -378,6 +377,7 @@ function mockNodeAPIStatus(node: AdminNode): NonNullable<AdminNode['api_status']
 let mockKeys: (ClientConfigDetail & {
   user_id: number;
   last_handshake?: string;
+  last_handshake_epoch?: number;
   total_traffic_bytes?: number;
   month_traffic_bytes?: number;
   total_traffic_formatted?: string;
@@ -392,6 +392,7 @@ let mockKeys: (ClientConfigDetail & {
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '3 минуты назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 180,
     total_traffic_bytes: 1520435200,
     month_traffic_bytes: 1520435200,
     total_traffic_formatted: '1.42 GB',
@@ -427,6 +428,7 @@ PersistentKeepalive = 25`,
     node_type: 'direct',
     protocol: 'hysteria2',
     last_handshake: '42 минуты назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 2520,
     total_traffic_bytes: 471859200,
     month_traffic_bytes: 471859200,
     total_traffic_formatted: '450.00 MB',
@@ -452,6 +454,7 @@ fastOpen: true`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '2 часа назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 7200,
     total_traffic_bytes: 93323264,
     month_traffic_bytes: 93323264,
     total_traffic_formatted: '89.00 MB',
@@ -486,6 +489,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S2 (Франкфурт)',
     node_type: 'cascade',
     last_handshake: '15 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 900,
     total_traffic_bytes: 754974720,
     month_traffic_bytes: 754974720,
     total_traffic_formatted: '720.00 MB',
@@ -520,6 +524,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '10 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 600,
     total_traffic_bytes: 3221225472,
     month_traffic_bytes: 1073741824,
     total_traffic_formatted: '3.00 GB',
@@ -537,6 +542,7 @@ PersistentKeepalive = 25`,
     node_name: 'Прямой туннель S2 (Франкфурт)',
     node_type: 'direct',
     last_handshake: '1 час назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 3600,
     total_traffic_bytes: 5368709120,
     month_traffic_bytes: 2147483648,
     total_traffic_formatted: '5.00 GB',
@@ -554,6 +560,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S2 (Франкфурт)',
     node_type: 'cascade',
     last_handshake: '4 часа назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 14400,
     total_traffic_bytes: 419430400,
     month_traffic_bytes: 419430400,
     total_traffic_formatted: '400.00 MB',
@@ -571,6 +578,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: 'Вчера',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 86400,
     total_traffic_bytes: 891289600,
     month_traffic_bytes: 891289600,
     total_traffic_formatted: '850.00 MB',
@@ -605,6 +613,7 @@ PersistentKeepalive = 25`,
     node_name: 'Прямой туннель S2 (Франкфурт)',
     node_type: 'direct',
     last_handshake: '3 дня назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 259200,
     total_traffic_bytes: 209715200,
     month_traffic_bytes: 209715200,
     total_traffic_formatted: '200.00 MB',
@@ -622,6 +631,7 @@ PersistentKeepalive = 25`,
     node_name: 'Прямой туннель S2 (Франкфурт)',
     node_type: 'direct',
     last_handshake: '18 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 1080,
     total_traffic_bytes: 12884901888,
     month_traffic_bytes: 4294967296,
     total_traffic_formatted: '12.00 GB',
@@ -639,6 +649,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '5 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 300,
     total_traffic_bytes: 26843545600,
     month_traffic_bytes: 8589934592,
     total_traffic_formatted: '25.00 GB',
@@ -656,6 +667,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S2 (Франкфурт)',
     node_type: 'cascade',
     last_handshake: '6 часов назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 21600,
     total_traffic_bytes: 1610612736,
     month_traffic_bytes: 1610612736,
     total_traffic_formatted: '1.50 GB',
@@ -673,6 +685,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S1 (Амстердам)',
     node_type: 'cascade',
     last_handshake: '1 минуту назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 60,
     total_traffic_bytes: 53687091200,
     month_traffic_bytes: 18253611008,
     total_traffic_formatted: '50.00 GB',
@@ -707,6 +720,7 @@ PersistentKeepalive = 25`,
     node_name: 'Каскад M0 (Москва) -> S2 (Франкфурт)',
     node_type: 'cascade',
     last_handshake: '35 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 2100,
     total_traffic_bytes: 1258291200,
     month_traffic_bytes: 1258291200,
     total_traffic_formatted: '1.17 GB',
@@ -725,6 +739,7 @@ PersistentKeepalive = 25`,
     node_type: 'direct',
     protocol: 'mieru',
     last_handshake: '5 минут назад',
+    last_handshake_epoch: Math.floor(Date.now() / 1000) - 300,
     total_traffic_bytes: 314572800,
     month_traffic_bytes: 314572800,
     total_traffic_formatted: '300.00 MB',
@@ -837,7 +852,7 @@ export const mockApi = {
   },
 
   async getNodes(): Promise<NodePublic[]> {
-    return mockNodes.map((n) => ({
+    return mockNodes.filter((n) => n.is_active).map((n) => ({
       id: n.id,
       name: n.name,
       type: n.type,
@@ -885,21 +900,6 @@ export const mockApi = {
           created_at: k.created_at,
         };
       });
-  },
-
-  async getTelegramProxies(): Promise<TelegramProxyInfo[]> {
-    return [
-      {
-        id: 's2-fin',
-        name: 'Финляндия (FIN)',
-        country_code: 'FIN',
-        server: 's2.example.net',
-        port: 8443,
-        secret: 'demo_proxy_secret',
-        link: 'tg://proxy?server=s2.example.net&port=8443&secret=demo_proxy_secret',
-        status: 'online',
-      },
-    ];
   },
 
   async createKey(nodeId: number, deviceName: string, psk?: boolean, protocol?: ProtocolType, routeBlockedResources = false): Promise<ClientConfigDetail> {
@@ -1370,6 +1370,7 @@ bandwidth:
       portProfile?: 'stealth_quic' | 'classic_awg' | 'custom';
       awgPort?: number;
       hysteriaPort?: number;
+      isActive?: boolean;
     }
   ): Promise<AdminNode> {
     const node = mockNodes.find((n) => n.id === id);
@@ -1400,6 +1401,9 @@ bandwidth:
     }
     if (data.hysteriaPort !== undefined) {
       node.hysteria_port = data.hysteriaPort;
+    }
+    if (data.isActive !== undefined) {
+      node.is_active = Boolean(data.isActive);
     }
     return { ...node };
   },
@@ -1609,6 +1613,7 @@ bandwidth:
   async getAdminKeys(params?: {
     search?: string;
     nodeId?: number;
+    activity?: 'all' | 'online' | 'active_week' | 'zombies' | 'never';
     page?: number;
     limit?: number;
   }): Promise<PaginatedKeysResponse> {
@@ -1629,6 +1634,20 @@ bandwidth:
           (k.node_name && k.node_name.toLowerCase().includes(q)) ||
           userName.includes(q)
         );
+      });
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    if (params?.activity && params.activity !== 'all') {
+      filtered = filtered.filter((k) => {
+        const epoch = k.last_handshake_epoch || 0;
+        switch (params.activity) {
+          case 'online': return epoch > 0 && epoch > now - 15 * 60;
+          case 'active_week': return epoch > 0 && epoch >= now - 7 * 86400;
+          case 'zombies': return epoch <= 0 || epoch < now - 30 * 86400;
+          case 'never': return epoch <= 0;
+          default: return true;
+        }
       });
     }
 
@@ -1654,7 +1673,8 @@ bandwidth:
         node_type: k.node_type,
         node_country_code: mockNodes.find((n) => n.id === k.node_id)?.country_code,
         protocol: k.protocol || 'awg',
-        last_handshake: k.last_handshake || '5 минут назад',
+        last_handshake: k.last_handshake || 'Не подключался',
+        last_handshake_epoch: k.last_handshake_epoch,
         total_traffic_bytes: k.total_traffic_bytes || 524288000,
         month_traffic_bytes: k.month_traffic_bytes || 524288000,
         total_traffic_formatted: k.total_traffic_formatted || '500.00 MB',
@@ -1774,15 +1794,16 @@ bandwidth:
     const cascadePercentage = combined > 0 ? Math.round((cascadeTrafficBytes * 100) / combined) : 50;
     const directPercentage = 100 - cascadePercentage;
 
-    const onlineNodes = mockNodes.filter((n) => n.online).length;
+    const activeMockNodes = mockNodes.filter((n) => n.is_active !== false);
+    const onlineNodes = activeMockNodes.filter((n) => n.online).length;
     const avgLatencyMs =
       onlineNodes > 0
         ? Math.round(
-            mockNodes.reduce((acc, n) => acc + (n.latency_ms || 25), 0) / mockNodes.length
+            activeMockNodes.reduce((acc, n) => acc + (n.latency_ms || 25), 0) / activeMockNodes.length
           )
         : 0;
 
-    const nodesOverview = mockNodes.map((n) => {
+    const nodesOverview = activeMockNodes.map((n) => {
       const nodeKeys = mockKeys.filter((k) => k.node_id === n.id);
       const nodeTraffic = nodeKeys.reduce((acc, k) => acc + (k.total_traffic_bytes || 0), 0);
       return {
@@ -1819,10 +1840,10 @@ bandwidth:
       month_traffic_bytes: monthTrafficBytes,
       total_traffic_formatted: formatB(totalTrafficBytes),
       month_traffic_formatted: formatB(monthTrafficBytes),
-      total_nodes: mockNodes.length,
+      total_nodes: activeMockNodes.length,
       online_nodes: onlineNodes,
       avg_latency_ms: avgLatencyMs,
-      system_status: onlineNodes === mockNodes.length ? 'operational' : 'degraded',
+      system_status: onlineNodes === activeMockNodes.length ? 'operational' : 'degraded',
       topology_breakdown: {
         cascade_traffic_bytes: cascadeTrafficBytes,
         direct_traffic_bytes: directTrafficBytes,
@@ -1838,138 +1859,75 @@ bandwidth:
 
   // Billing Mock Methods
   async getBillingStatus(): Promise<BillingStatus> {
-    await new Promise((r) => setTimeout(r, 100));
+    initializeMockBilling();
     const user = mockCurrentUser;
     const history = mockBillingRecords.filter((r) => r.user_id === user.id);
-    
-    let lastPaidAt: string | undefined = undefined;
-    let nextDueAt: Date;
-    
-    if (history.length > 0) {
-      lastPaidAt = history[0].created_at;
-      nextDueAt = new Date(new Date(lastPaidAt).getTime() + 30 * 24 * 3600 * 1000);
-    } else {
-      nextDueAt = new Date(new Date(user.created_at).getTime() + 30 * 24 * 3600 * 1000);
-    }
-
-    const now = Date.now();
-    const daysRemaining = Math.ceil((nextDueAt.getTime() - now) / (1000 * 3600 * 24));
+    const lastPaidAt = history.find((r) => r.status === 'confirmed')?.created_at;
+    const nextDueAt = mockPaidUntil[user.id] ?? Date.parse(user.created_at) + 30 * 86400000;
+    const daysRemaining = Math.ceil((nextDueAt - Date.now()) / 86400000);
     const snoozedUntil = mockSnoozeMap[user.id];
-
-    let isDue = false;
-    let status: 'paid' | 'due' | 'snoozed' = 'paid';
-
-    if (now >= nextDueAt.getTime() || daysRemaining <= 0) {
-      if (snoozedUntil && now < new Date(snoozedUntil).getTime()) {
-        isDue = false;
-        status = 'snoozed';
-      } else {
-        isDue = true;
-        status = 'due';
-      }
-    } else {
-      isDue = false;
-      status = 'paid';
-    }
-
-    const userKeys = mockKeys.filter((k) => k.user_id === user.id);
-    const keyCount = userKeys.length;
-    const isPro = Boolean(user.is_pro);
-    const baseAmount = isPro ? 300 : 200;
-    const extraPerKey = isPro ? 50 : 30;
-    const recommendedAmount = keyCount <= 3 ? baseAmount : baseAmount + (keyCount - 3) * extraPerKey;
-
+    const pending = history.some((r) => r.status === 'pending');
+    const snoozed = !!snoozedUntil && Date.now() < Date.parse(snoozedUntil);
+    const status: BillingStatus['status'] = pending ? 'pending' : daysRemaining <= 0 ? (snoozed ? 'snoozed' : 'due') : 'paid';
+    const keyCount = mockKeys.filter((k) => k.user_id === user.id).length;
+    const month = new Date().toISOString().substring(0, 7);
+    const cents = mockAllocations.filter((a) => a.month === month).reduce((sum, a) => sum + a.cents, 0);
+    const costCents = mockNodes.reduce((sum, n) => sum + Math.round((mockNodeCosts[n.id] ?? 0) * 100), 0);
     return {
-      is_due: isDue,
-      days_remaining: daysRemaining,
-      next_due_at: nextDueAt.toISOString(),
-      last_paid_at: lastPaidAt,
-      snoozed_until: snoozedUntil,
-      status: status,
-      is_pro: isPro,
-      key_count: keyCount,
-      recommended_amount: recommendedAmount,
-      history: history,
+      is_due: status === 'due', days_remaining: daysRemaining, next_due_at: new Date(nextDueAt).toISOString(),
+      last_paid_at: lastPaidAt, snoozed_until: snoozedUntil, status, is_pro: !!user.is_pro,
+      key_count: keyCount, recommended_amount: mockRecommended(user), history,
+      collection: { month, collected: cents / 100, target: Math.floor((costCents * 3 + 1) / 2) / 100 },
     };
   },
 
-  async payDues(amount?: number, note?: string): Promise<BillingStatus> {
-    await new Promise((r) => setTimeout(r, 150));
-    const user = mockCurrentUser;
-    const currentMonth = new Date().toISOString().substring(0, 7);
-    
-    const newRecord: BillingRecord = {
-      id: mockBillingRecords.length + 1,
-      user_id: user.id,
-      username: user.username,
-      amount: amount || 0,
-      currency: 'RUB',
-      period_month: currentMonth,
-      status: 'confirmed',
-      note: note || '',
-      created_at: new Date().toISOString(),
-    };
-
-    mockBillingRecords.unshift(newRecord);
-    delete mockSnoozeMap[user.id];
-
-    mockLogs.unshift({
-      id: mockLogs.length + 1,
-      user_id: user.id,
-      username: user.username,
-      action: 'payment_recorded',
-      category: 'billing',
-      ip_address: '192.168.1.10',
-      details: `Подтверждение оплаты взноса: период ${currentMonth}`,
-      created_at: new Date().toISOString(),
-    });
-
+  async payDues(amount?: number, note = ''): Promise<BillingStatus> {
+    initializeMockBilling();
+    validateMockAmount(amount);
+    if (new TextEncoder().encode(note).length > 2000) throw new Error('Комментарий слишком длинный');
+    mockBillingRecords.unshift({ id: nextMockBillingID(), user_id: mockCurrentUser.id, username: mockCurrentUser.username,
+      amount: amount!, currency: 'RUB', period_month: new Date().toISOString().substring(0, 7),
+      status: 'pending', note, created_at: new Date().toISOString() });
     return this.getBillingStatus();
   },
 
   async snoozeReminder(days: number = 1): Promise<BillingStatus> {
-    await new Promise((r) => setTimeout(r, 100));
-    const user = mockCurrentUser;
-    const snoozeDate = new Date(Date.now() + (days || 1) * 24 * 3600 * 1000).toISOString();
-    mockSnoozeMap[user.id] = snoozeDate;
-
-    mockLogs.unshift({
-      id: mockLogs.length + 1,
-      user_id: user.id,
-      username: user.username,
-      action: 'reminder_snoozed',
-      category: 'billing',
-      ip_address: '192.168.1.10',
-      details: `Напоминание о взносе отложено на ${days || 1} дн. (до завтра)`,
-      created_at: new Date().toISOString(),
-    });
-
+    mockSnoozeMap[mockCurrentUser.id] = new Date(Date.now() + (days || 1) * 86400000).toISOString();
     return this.getBillingStatus();
   },
 
   async getAdminBilling(): Promise<AdminBillingSummary> {
-    await new Promise((r) => setTimeout(r, 150));
-    const totalPayments = mockBillingRecords.length;
-    let dueCount = 0;
-    
-    for (const u of mockUsers) {
-      if (!u.is_active) continue;
-      const history = mockBillingRecords.filter((r) => r.user_id === u.id);
-      let nextDue = new Date(new Date(u.created_at).getTime() + 30 * 24 * 3600 * 1000);
-      if (history.length > 0) {
-        nextDue = new Date(new Date(history[0].created_at).getTime() + 30 * 24 * 3600 * 1000);
-      }
-      if (Date.now() >= nextDue.getTime()) {
-        dueCount++;
-      }
-    }
+    initializeMockBilling();
+    const dueCount = mockUsers.filter((u) => u.is_active &&
+      !mockBillingRecords.some((r) => r.user_id === u.id && r.status === 'pending') &&
+      Date.now() >= (mockPaidUntil[u.id] ?? Date.parse(u.created_at) + 30 * 86400000) &&
+      !(mockSnoozeMap[u.id] && Date.now() < Date.parse(mockSnoozeMap[u.id]))).length;
+    return { total_payments: mockBillingRecords.filter((r) => r.status === 'confirmed').length,
+      users_due_count: dueCount, total_users: mockUsers.length, records: [...mockBillingRecords],
+      node_costs: mockNodes.map((n) => ({ id: n.id, name: n.name, monthly_cost: mockNodeCosts[n.id] ?? 0 })) };
+  },
 
-    return {
-      total_payments: totalPayments,
-      users_due_count: dueCount,
-      total_users: mockUsers.length,
-      records: [...mockBillingRecords],
-    };
+  async reviewBillingPayment(id: number, action: 'confirm' | 'reject'): Promise<void> {
+    initializeMockBilling();
+    const rec = mockBillingRecords.find((r) => r.id === id);
+    if (!rec || rec.status !== 'pending') throw new Error('Заявка уже рассмотрена');
+    if (action === 'confirm') applyMockPayment(rec, Date.now());
+    rec.status = action === 'confirm' ? 'confirmed' : 'rejected';
+  },
+
+  async recordBillingPayment(userId: number, amount: number, note: string): Promise<BillingRecord> {
+    initializeMockBilling(); validateMockAmount(amount);
+    if (new TextEncoder().encode(note).length > 2000) throw new Error('Комментарий слишком длинный');
+    const user = mockUsers.find((u) => u.id === userId);
+    if (!user) throw new Error('Пользователь не найден');
+    const rec: BillingRecord = { id: nextMockBillingID(), user_id: user.id, username: user.username, amount,
+      currency: 'RUB', period_month: new Date().toISOString().substring(0, 7), status: 'confirmed', note, created_at: new Date().toISOString() };
+    applyMockPayment(rec, Date.now()); mockBillingRecords.unshift(rec); return rec;
+  },
+
+  async setBillingNodeCost(id: number, monthlyCost: number): Promise<void> {
+    if (!mockNodes.some((n) => n.id === id)) throw new Error('Сервер не найден');
+    validateMockAmount(monthlyCost, true); mockNodeCosts[id] = monthlyCost;
   },
 
   async getBillingRequisites(): Promise<BillingRequisites> {
@@ -2274,6 +2232,45 @@ const mockBillingRecords: BillingRecord[] = [
 ];
 
 const mockSnoozeMap: Record<number, string> = {};
+const mockPaidUntil: Record<number, number> = {};
+const mockNodeCosts: Record<number, number> = { 1: 800, 2: 700 };
+const mockAllocations: { month: string; cents: number }[] = [];
+let mockBillingInitialized = false;
+
+function validateMockAmount(amount: number | undefined, allowZero = false): void {
+  if (amount === undefined || !Number.isFinite(amount) || amount < 0 || (!allowZero && amount === 0) || amount > 1e9 || Math.abs(amount * 100 - Math.round(amount * 100)) > 1e-6) throw new Error('Укажите корректную сумму в рублях и копейках');
+}
+function nextMockBillingID(): number { return Math.max(0, ...mockBillingRecords.map((r) => r.id)) + 1; }
+function mockRecommended(user: User): number {
+  const count = mockKeys.filter((k) => k.user_id === user.id).length;
+  return (user.is_pro ? 300 : 200) + Math.max(0, count - 3) * (user.is_pro ? 50 : 30);
+}
+function applyMockPayment(rec: BillingRecord, now: number): void {
+  const user = mockUsers.find((u) => u.id === rec.user_id);
+  if (!user) throw new Error('Пользователь не найден');
+  const start = Math.max(now, mockPaidUntil[user.id] ?? Date.parse(user.created_at) + 30 * 86400000);
+  const cents = Math.round(rec.amount * 100);
+  const seconds = Math.floor(cents * 2592000 / (mockRecommended(user) * 100));
+  if (seconds <= 0 || seconds > 100 * 365 * 86400) throw new Error('Некорректный период оплаты');
+  const end = start + seconds * 1000;
+  let cursor = start, assigned = 0;
+  while (cursor < end) {
+    const d = new Date(cursor);
+    const boundary = Math.min(end, Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1));
+    const elapsed = Math.floor((boundary - start) / 1000);
+    const cumulative = Number(BigInt(cents) * BigInt(elapsed) / BigInt(seconds));
+    mockAllocations.push({ month: d.toISOString().substring(0, 7), cents: cumulative - assigned });
+    assigned = cumulative; cursor = boundary;
+  }
+  mockPaidUntil[user.id] = end;
+  delete mockSnoozeMap[user.id];
+}
+function initializeMockBilling(): void {
+  if (mockBillingInitialized) return;
+  mockBillingInitialized = true;
+  [...mockBillingRecords].filter((r) => r.status === 'confirmed').reverse().forEach((r) => applyMockPayment(r, Date.parse(r.created_at)));
+}
+
 
 let mockUpdateMode: UpdateMode = 'off';
 const defaultMockTorrentDomains = ['openbittorrent.com', 'tracker.opentrackr.org', 'thetracker.org', 'tracker.leechers-paradise.org', 'router.bittorrent.com', 'router.utorrent.com', 'dht.transmissionbt.com', 'dht.libtorrent.org'];
