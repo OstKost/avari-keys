@@ -12,7 +12,10 @@ import { Tooltip } from './Tooltip';
 
 type ProbeCheckItem = NetworkProbe['checks'][number];
 
-export function NodeAPIStatus({ status }: { status?: AdminNode['api_status'] }) {
+export function NodeAPIStatus({ status, disabled }: { status?: AdminNode['api_status']; disabled?: boolean }) {
+  if (disabled) {
+    return <div className="text-xs text-slate-300">API: Отключён</div>;
+  }
   const labels = {
     available: 'Доступен',
     backup: 'Через резерв',

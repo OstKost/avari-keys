@@ -244,10 +244,11 @@ export const TelegramMiniApp: React.FC<TelegramMiniAppProps> = ({ onExitToWeb })
           throw err;
         }
       }
-      setAdminNodes(nodesList);
+      const activeNodesList = nodesList.filter((n) => n.is_active !== false);
+      setAdminNodes(activeNodesList);
 
       // Find cascade node and fetch its egress status
-      const cascade = nodesList.find((n) => n.type === 'cascade');
+      const cascade = activeNodesList.find((n) => n.type === 'cascade');
       if (cascade) {
         let egress: EgressStatusResponse | null = null;
         try {

@@ -256,6 +256,7 @@ type UpdateNodeRequest struct {
 	HysteriaPort        int      `json:"hysteria_port,omitempty"`
 	AutoFailoverEnabled *bool    `json:"auto_failover_enabled,omitempty"`
 	FailoverPriority    []string `json:"failover_priority,omitempty"`
+	IsActive            *bool    `json:"is_active,omitempty"`
 }
 
 type NodeFailoverSettingsRequest struct {

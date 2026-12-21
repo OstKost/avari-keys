@@ -44,7 +44,7 @@ export function AdminAllKeys() {
   const fetchNodes = async () => {
     try {
       const data = await api.getAdminNodes();
-      setNodes(Array.isArray(data) ? data : []);
+      setNodes(Array.isArray(data) ? data.filter((n) => n.is_active !== false) : []);
     } catch {
       // ignore
     }
