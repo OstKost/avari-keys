@@ -12,9 +12,9 @@ import { Tooltip } from './Tooltip';
 
 type ProbeCheckItem = NetworkProbe['checks'][number];
 
-export function NodeAPIStatus({ status, disabled }: { status?: AdminNode['api_status']; disabled?: boolean }) {
+export function NodeAPIStatus({ status, disabled, disabledLabel }: { status?: AdminNode['api_status']; disabled?: boolean; disabledLabel?: string }) {
   if (disabled) {
-    return <div className="text-xs text-slate-300">API: Отключён</div>;
+    return <div className="text-xs text-slate-300">API: {disabledLabel || 'Отключён'}</div>;
   }
   const labels = {
     available: 'Доступен',

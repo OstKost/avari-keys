@@ -68,6 +68,7 @@ export interface AdminNode {
   awg_port?: number;
   hysteria_port?: number;
   is_active: boolean;
+  is_decommissioning?: boolean;
   online: boolean;
   latency_ms?: number;
   auto_failover_enabled?: boolean;

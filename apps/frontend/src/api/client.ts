@@ -434,6 +434,7 @@ const realApi = {
       awgPort?: number;
       hysteriaPort?: number;
       isActive?: boolean;
+      isDecommissioning?: boolean;
     }
   ): Promise<AdminNode> {
     if (isMockMode()) {
@@ -458,6 +459,7 @@ const realApi = {
         awg_port: data.awgPort,
         hysteria_port: data.hysteriaPort,
         is_active: data.isActive,
+        is_decommissioning: data.isDecommissioning,
       }),
     });
     return handleResponse<AdminNode>(res);

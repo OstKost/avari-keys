@@ -43,10 +43,14 @@ import { NodeAPIStatus, ServerChecksChips, ServerChecksExpanded, parseServerChec
 
 const STORAGE_VIEW_KEY = 'avari_nodes_view_mode';
 
-function NodeHealthBadge({ label, status, disabled }: { label: string; status?: AdminNode['server_status']; disabled?: boolean }) {
+function NodeHealthBadge({ label, status, disabled, disabledLabel }: { label: string; status?: AdminNode['server_status']; disabled?: boolean; disabledLabel?: string }) {
   const stale = !!status?.checked_at && Date.now() - new Date(status.checked_at).getTime() > 180_000;
   const state = disabled ? 'disabled' : stale ? 'yellow' : (status?.state || 'unknown');
-  const reason = disabled ? 'Сервер отключён и исключён из выдачи ключей и уведомлений' : stale ? 'Результат проверки устарел' : status?.reason;
+  const reason = disabled
+    ? disabledLabel === 'Выводится из эксплуатации'
+      ? 'Сервер выводится из эксплуатации: скрыт из выдачи и уведомлений, продление не планируется'
+      : 'Сервер отключён и исключён из выдачи ключей и уведомлений'
+    : stale ? 'Результат проверки устарел' : status?.reason;
   const colors = {
     green: 'text-emerald-400 bg-emerald-950/70 border border-emerald-700/40',
     yellow: 'text-amber-300 bg-amber-950/70 border border-amber-700/40',
@@ -68,7 +72,7 @@ function NodeHealthBadge({ label, status, disabled }: { label: string; status?: 
     yellow: 'Замечания',
     red: 'Недоступен',
     blocked: 'Заблокирован',
-    disabled: 'Отключён',
+    disabled: disabledLabel || 'Отключён',
     unknown: 'Нет данных',
   };
   const checked = disabled
@@ -150,6 +154,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
   const [editHasMieru, setEditHasMieru] = useState(false);
   const [editHasVless, setEditHasVless] = useState(false);
   const [editIsActive, setEditIsActive] = useState(true);
+  const [editIsDecommissioning, setEditIsDecommissioning] = useState(false);
   const [editPortProfile, setEditPortProfile] = useState<'stealth_quic' | 'classic_awg' | 'custom'>('classic_awg');
   const [editAwgPort, setEditAwgPort] = useState<number>(443);
   const [editHysteriaPort, setEditHysteriaPort] = useState<number>(8443);
@@ -378,6 +383,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
     setEditHasMieru(Boolean(node.has_mieru));
     setEditHasVless(Boolean(node.has_vless));
     setEditIsActive(node.is_active !== false);
+    setEditIsDecommissioning(Boolean(node.is_decommissioning));
     setEditPortProfile(node.port_profile || 'classic_awg');
     setEditAwgPort(node.awg_port || (node.port_profile === 'stealth_quic' ? 51820 : 443));
     setEditHysteriaPort(node.hysteria_port || (node.port_profile === 'stealth_quic' ? 443 : 8443));
@@ -398,6 +404,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
     const updatedHysteria = editHasHysteria;
     const updatedMieru = editHasMieru;
     const updatedActive = editIsActive;
+    const updatedDecommissioning = editIsDecommissioning;
     const updatedPortProfile = editPortProfile;
     const updatedAwgPort = editAwgPort;
     const updatedHysteriaPort = editHysteriaPort;
@@ -419,6 +426,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
               has_mieru: updatedMieru,
               has_vless: editType === "direct" && editHasVless,
               is_active: updatedActive,
+              is_decommissioning: updatedDecommissioning,
               port_profile: updatedPortProfile,
               awg_port: updatedAwgPort,
               hysteria_port: updatedHysteriaPort,
@@ -441,6 +449,7 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
         hasMieru: updatedMieru,
         hasVless: editType === "direct" && editHasVless,
         isActive: updatedActive,
+        isDecommissioning: updatedDecommissioning,
         countryCode: updatedCountry,
         providerUrl: updatedProvider,
         portProfile: updatedPortProfile,
@@ -1051,7 +1060,8 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
               currentEgress?.active_interface ||
               'Выход недоступен';
             const isExpanded = Boolean(expandedNodes[node.id]);
-            const isDisabled = node.is_active === false;
+            const isDisabled = node.is_active === false || Boolean(node.is_decommissioning);
+            const disabledLabel = node.is_decommissioning ? 'Выводится из эксплуатации' : 'Отключён';
 
             return (
               <div
@@ -1188,10 +1198,16 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                   <div className="flex items-center flex-wrap gap-1.5">
                     {isDisabled && (
                       <span
-                        className="inline-flex items-center space-x-1 bg-slate-900/80 text-slate-300 border border-slate-600/60 text-[11px] font-mono px-2 py-0.5 rounded-full font-bold shadow-sm whitespace-nowrap shrink-0"
-                        title="Сервер отключён: скрыт из интерфейса и не участвует в мониторинге и уведомлениях"
+                        className={`inline-flex items-center space-x-1 border text-[11px] font-mono px-2 py-0.5 rounded-full font-bold shadow-sm whitespace-nowrap shrink-0 ${
+                          node.is_decommissioning
+                            ? 'bg-amber-950/60 text-amber-300 border-amber-600/50'
+                            : 'bg-slate-900/80 text-slate-300 border-slate-600/60'
+                        }`}
+                        title={node.is_decommissioning
+                          ? 'Сервер выводится из эксплуатации: скрыт из выдачи и уведомлений, продление не планируется'
+                          : 'Сервер отключён: скрыт из интерфейса и не участвует в мониторинге и уведомлениях'}
                       >
-                        <span>Отключён</span>
+                        <span>{disabledLabel}</span>
                       </span>
                     )}
                     {node.is_blocked && (
@@ -1299,9 +1315,9 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
 
                   {/* Health Badges Mini-Grid */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-                    <NodeHealthBadge label="Сервер" status={node.server_status} disabled={isDisabled} />
-                    <NodeHealthBadge label="Сеть" status={node.network_status} disabled={isDisabled} />
-                    <NodeAPIStatus status={node.api_status} disabled={isDisabled} />
+                    <NodeHealthBadge label="Сервер" status={node.server_status} disabled={isDisabled} disabledLabel={disabledLabel} />
+                    <NodeHealthBadge label="Сеть" status={node.network_status} disabled={isDisabled} disabledLabel={disabledLabel} />
+                    <NodeAPIStatus status={node.api_status} disabled={isDisabled} disabledLabel={disabledLabel} />
                   </div>
 
                   {/* Detailed Checks, Hosts & Ports Block */}
@@ -1450,7 +1466,8 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                   currentEgress?.active_interface ||
                   'Выход недоступен';
                 const isExpanded = Boolean(expandedNodes[node.id]);
-                const isDisabled = node.is_active === false;
+                const isDisabled = node.is_active === false || Boolean(node.is_decommissioning);
+                const disabledLabel = node.is_decommissioning ? 'Выводится из эксплуатации' : 'Отключён';
 
                 return (
                   <tr key={node.id} className={`hover:bg-[#102833]/40 transition duration-150 ${isDisabled ? 'opacity-70' : ''}`}>
@@ -1480,8 +1497,12 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                               {node.api_url.replace(/^https?:\/\//, '')}
                             </span>
                             {isDisabled && (
-                              <span className="text-[10px] font-mono font-bold text-slate-300 bg-slate-900/80 px-1.5 py-0.5 rounded border border-slate-600/60">
-                                Отключён
+                              <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded border ${
+                                node.is_decommissioning
+                                  ? 'text-amber-300 bg-amber-950/60 border-amber-600/50'
+                                  : 'text-slate-300 bg-slate-900/80 border-slate-600/60'
+                              }`}>
+                                {disabledLabel}
                               </span>
                             )}
                             {node.is_blocked && (
@@ -1613,10 +1634,10 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                         </div>
 
                         <div className="flex items-center space-x-2">
-                          <NodeHealthBadge label="Сервер" status={node.server_status} disabled={isDisabled} />
-                          <NodeHealthBadge label="Сеть" status={node.network_status} disabled={isDisabled} />
+                          <NodeHealthBadge label="Сервер" status={node.server_status} disabled={isDisabled} disabledLabel={disabledLabel} />
+                          <NodeHealthBadge label="Сеть" status={node.network_status} disabled={isDisabled} disabledLabel={disabledLabel} />
                         </div>
-                        <NodeAPIStatus status={node.api_status} disabled={isDisabled} />
+                        <NodeAPIStatus status={node.api_status} disabled={isDisabled} disabledLabel={disabledLabel} />
 
                         <div className="pt-1.5 space-y-1">
                           <div className="flex items-center justify-between gap-2">
@@ -2323,7 +2344,11 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
               {/* Checkboxes */}
               <div className="space-y-2.5 pt-1">
                 <div
-                  onClick={() => setEditIsActive(!editIsActive)}
+                  onClick={() => {
+                    const next = !editIsActive;
+                    setEditIsActive(next);
+                    if (next) setEditIsDecommissioning(false);
+                  }}
                   className={`p-3 rounded-xl border cursor-pointer transition ${
                     editIsActive ? 'border-emerald-500 bg-emerald-950/20' : 'border-slate-600 bg-slate-950/40'
                   }`}
@@ -2332,7 +2357,10 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                     <input
                       type="checkbox"
                       checked={editIsActive}
-                      onChange={(e) => setEditIsActive(e.target.checked)}
+                      onChange={(e) => {
+                        setEditIsActive(e.target.checked);
+                        if (e.target.checked) setEditIsDecommissioning(false);
+                      }}
                       onClick={(e) => e.stopPropagation()}
                       className="w-4 h-4 text-emerald-400 accent-emerald-500"
                     />
@@ -2342,6 +2370,38 @@ export function AdminNodes({ onSelectNode }: AdminNodesProps = {}) {
                       </span>
                       <div className="text-[11px] text-[#A8B4B7] mt-0.5">
                         Снимите флажок, чтобы скрыть сервер из интерфейса и отключить все оповещения по нему.
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div
+                  onClick={() => {
+                    const next = !editIsDecommissioning;
+                    setEditIsDecommissioning(next);
+                    if (next) setEditIsActive(false);
+                  }}
+                  className={`p-3 rounded-xl border cursor-pointer transition ${
+                    editIsDecommissioning ? 'border-amber-500 bg-amber-950/30' : 'border-[#1C3945] bg-[#06141B]'
+                  }`}
+                >
+                  <div className="flex items-center space-x-2.5">
+                    <input
+                      type="checkbox"
+                      checked={editIsDecommissioning}
+                      onChange={(e) => {
+                        setEditIsDecommissioning(e.target.checked);
+                        if (e.target.checked) setEditIsActive(false);
+                      }}
+                      onClick={(e) => e.stopPropagation()}
+                      className="w-4 h-4 text-amber-400 accent-amber-500"
+                    />
+                    <div>
+                      <span className="font-semibold text-xs sm:text-sm text-amber-200">
+                        Выводится из эксплуатации (продление не планируется)
+                      </span>
+                      <div className="text-[11px] text-[#A8B4B7] mt-0.5">
+                        Помечает сервер как выводимый из эксплуатации, скрывает его из выдачи и уведомлений.
                       </div>
                     </div>
                   </div>
