@@ -2,6 +2,7 @@
 
 ## 📋 Kanban Board
 
+- ⚙️ In Progress — [TASK-133](./tasks/TASK-133-s2-decommissioning.md)
 - Done — [TASK-132](./tasks/TASK-132-disable-nodes-interface-notifications.md)
 - Done — [TASK-131](./tasks/TASK-131-community-billing.md)
 - Done — [TASK-130](./tasks/TASK-130-monitoring-cascades.md)
@@ -92,6 +93,7 @@
 
 ## 📌 Список задач с кратким статусом
 
+- **[TASK-133](./tasks/TASK-133-s2-decommissioning.md)**: ⚙️ S2 - FIN помечается как выводимый из эксплуатации (`is_decommissioning`), скрывается из выдачи и уведомлений; `awg3` убран из egress S0.
 - **[TASK-132](./tasks/TASK-132-disable-nodes-interface-notifications.md)**: ✅ Узлы S4 — VDSina и S5P VDSina отключены через `is_active`, исключены из интерфейса, дашборда, Egress-панели и Telegram-уведомлений; `awg4` убран из egress S0, резервные копии БД и конфигурации сохранены.
 - **[TASK-098](./tasks/TASK-098-cluster-tui-orchestrator.md)**: ✅ Автономный Go TUI/CLI оркестратор кластера Avari Keys (`avari-cluster-ctl`) в стилистике Gemini CLI и Claude Code: блочный псевдо-3D заголовок с TrueColor Avari-градиентом, Zero-to-hero bootstrap (Master, Slave, авто-регистрация в Master API), pre-flight conflict engine (сканирование коллизий портов 443 UDP/TCP, подсетей и процессов), двухпанельный аудит-дашборд и машиночитаемый JSON-отчет (`--check --json`) для ИИ-агентов. Пройдено изолированное тестирование между Docker-контейнерами (`scripts/test_cluster_containers.sh`).
 - **[TASK-099](./tasks/TASK-099-cluster-ctl-clean-node-bootstrap.md)**: ⚙️ Реализованы bootstrap AWG и Mieru, provisioning Hysteria/VLESS через совместимый Gate, проверка SHA и атомарная регистрация. Двухэтапная выдача первого Mieru-ключа, отзыв и повторный bootstrap подтверждены на опубликованных Master/Slave `v1.20.0` в disposable Ubuntu VM; остаётся полный bootstrap всех протоколов опубликованными артефактами на чистой ноде.

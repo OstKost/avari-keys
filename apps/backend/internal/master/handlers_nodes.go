@@ -604,12 +604,32 @@ func (s *Server) handleAdminUpdateNode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if req.IsActive != nil && *req.IsActive != node.IsActive {
-		if err := s.storage.SetNodeActive(r.Context(), id, *req.IsActive); err != nil {
+	if req.IsDecommissioning != nil {
+		if err := s.storage.SetNodeDecommissioning(r.Context(), id, *req.IsDecommissioning); err != nil {
 			s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
 		}
-		node.IsActive = *req.IsActive
+		node.IsDecommissioning = *req.IsDecommissioning
+		if node.IsDecommissioning && node.IsActive {
+			if err := s.storage.SetNodeActive(r.Context(), id, false); err != nil {
+				s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+			node.IsActive = false
+		}
+	}
+	if req.IsActive != nil {
+		if *req.IsActive && node.IsDecommissioning {
+			s.writeJSON(w, http.StatusBadRequest, map[string]string{"error": "Сервер помечен как выводимый из эксплуатации"})
+			return
+		}
+		if *req.IsActive != node.IsActive {
+			if err := s.storage.SetNodeActive(r.Context(), id, *req.IsActive); err != nil {
+				s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+				return
+			}
+			node.IsActive = *req.IsActive
+		}
 	}
 
 	backupTag := ""
@@ -629,7 +649,9 @@ func (s *Server) handleAdminUpdateNode(w http.ResponseWriter, r *http.Request) {
 		mieruTag = " [Mieru]"
 	}
 	activeTag := ""
-	if !node.IsActive {
+	if node.IsDecommissioning {
+		activeTag = " [Выводится из эксплуатации]"
+	} else if !node.IsActive {
 		activeTag = " [Отключён]"
 	}
 	countryTag := ""
