@@ -66,6 +66,7 @@ type Node struct {
 	AutoFailoverEnabled bool       `json:"auto_failover_enabled"`
 	FailoverPriority    []string   `json:"failover_priority"`
 	IsActive            bool       `json:"is_active"`
+	IsDecommissioning   bool       `json:"is_decommissioning"`
 	IsBlocked           bool       `json:"is_blocked"`
 	BlockedReason       string     `json:"blocked_reason,omitempty"`
 	BlockedAt           *time.Time `json:"blocked_at,omitempty"`
@@ -257,6 +258,7 @@ type UpdateNodeRequest struct {
 	AutoFailoverEnabled *bool    `json:"auto_failover_enabled,omitempty"`
 	FailoverPriority    []string `json:"failover_priority,omitempty"`
 	IsActive            *bool    `json:"is_active,omitempty"`
+	IsDecommissioning   *bool    `json:"is_decommissioning,omitempty"`
 }
 
 type NodeFailoverSettingsRequest struct {

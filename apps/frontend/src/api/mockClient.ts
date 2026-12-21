@@ -1371,6 +1371,7 @@ bandwidth:
       awgPort?: number;
       hysteriaPort?: number;
       isActive?: boolean;
+      isDecommissioning?: boolean;
     }
   ): Promise<AdminNode> {
     const node = mockNodes.find((n) => n.id === id);
@@ -1402,7 +1403,16 @@ bandwidth:
     if (data.hysteriaPort !== undefined) {
       node.hysteria_port = data.hysteriaPort;
     }
+    if (data.isDecommissioning !== undefined) {
+      node.is_decommissioning = Boolean(data.isDecommissioning);
+      if (node.is_decommissioning) {
+        node.is_active = false;
+      }
+    }
     if (data.isActive !== undefined) {
+      if (data.isActive && node.is_decommissioning) {
+        throw new Error('Сервер помечен как выводимый из эксплуатации');
+      }
       node.is_active = Boolean(data.isActive);
     }
     return { ...node };

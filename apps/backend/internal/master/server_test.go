@@ -549,6 +549,44 @@ func TestAdminNodeEditFlow(t *testing.T) {
 		t.Fatalf("expected node to be disabled: %+v", updatedNode)
 	}
 
+	// 5. Mark node as decommissioning via PUT /api/v1/admin/nodes/{id}
+	trueVal := true
+	updateNodeBody, _ = json.Marshal(models.UpdateNodeRequest{
+		Name:              updatedNode.Name,
+		Type:              updatedNode.Type,
+		APIURL:            updatedNode.APIURL,
+		IsActive:          &disable,
+		IsDecommissioning: &trueVal,
+	})
+	req = httptest.NewRequest("PUT", fmt.Sprintf("/api/v1/admin/nodes/%d", createdNode.ID), bytes.NewReader(updateNodeBody))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for decommissioning node, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	updatedNode = models.Node{}
+	_ = json.NewDecoder(rec.Body).Decode(&updatedNode)
+	if !updatedNode.IsDecommissioning || updatedNode.IsActive {
+		t.Fatalf("expected disabled decommissioning node: %+v", updatedNode)
+	}
+
+	// Reactivating a decommissioning node must be rejected.
+	enable := true
+	updateNodeBody, _ = json.Marshal(models.UpdateNodeRequest{
+		Name:     updatedNode.Name,
+		Type:     updatedNode.Type,
+		APIURL:   updatedNode.APIURL,
+		IsActive: &enable,
+	})
+	req = httptest.NewRequest("PUT", fmt.Sprintf("/api/v1/admin/nodes/%d", createdNode.ID), bytes.NewReader(updateNodeBody))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for reactivating decommissioning node, got %d", rec.Code)
+	}
+
 	// Disabled node must disappear from the public node list.
 	handler = masterSrv.Handler()
 	req = httptest.NewRequest("GET", "/api/v1/nodes", nil)
