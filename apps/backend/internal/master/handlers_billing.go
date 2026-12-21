@@ -41,13 +41,20 @@ func (s *Server) handleGetDashboardStats(w http.ResponseWriter, r *http.Request)
 			}
 		}
 
+		activeNodes := 0
+		for _, n := range nodes {
+			if n.IsActive {
+				activeNodes++
+			}
+		}
+
 		stats = &models.DashboardStatsResponse{
 			TotalUsers:            len(users),
 			ActiveUsers:           activeUsers,
 			PendingUsers:          pendingUsers,
 			TotalKeys:             len(allConfigs),
-			TotalNodes:            len(nodes),
-			OnlineNodes:           len(nodes),
+			TotalNodes:            activeNodes,
+			OnlineNodes:           activeNodes,
 			SystemStatus:          "operational",
 			GeneratedAt:           time.Now().UTC(),
 			TotalTrafficFormatted: "0 B",

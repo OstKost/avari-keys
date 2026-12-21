@@ -987,6 +987,15 @@ func (s *Storage) UpdateNodePorts(ctx context.Context, id int64, portProfile str
 	return err
 }
 
+func (s *Storage) SetNodeActive(ctx context.Context, id int64, active bool) error {
+	activeVal := 0
+	if active {
+		activeVal = 1
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE nodes SET is_active = ? WHERE id = ?`, activeVal, id)
+	return err
+}
+
 func (s *Storage) GetNodeByID(ctx context.Context, id int64) (*models.Node, error) {
 	var n models.Node
 	var isActive, isMobile, isBackup, hasHysteria, hasMieru, autoFailover, isBlocked int

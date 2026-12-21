@@ -524,8 +524,46 @@ func TestAdminNodeEditFlow(t *testing.T) {
 
 	var updatedNode models.Node
 	_ = json.NewDecoder(rec.Body).Decode(&updatedNode)
-	if updatedNode.Name != "Direct Frankfurt S2 (Renamed)" || !updatedNode.IsMobileOptimized || updatedNode.ProviderURL != "https://console.hetzner.cloud" {
+	if updatedNode.Name != "Direct Frankfurt S2 (Renamed)" || !updatedNode.IsMobileOptimized || updatedNode.ProviderURL != "https://console.hetzner.cloud" || !updatedNode.IsActive {
 		t.Fatalf("invalid updated node data: %+v", updatedNode)
+	}
+
+	// 4. Disable node via PUT /api/v1/admin/nodes/{id}
+	disable := false
+	updateNodeBody, _ = json.Marshal(models.UpdateNodeRequest{
+		Name:     updatedNode.Name,
+		Type:     updatedNode.Type,
+		APIURL:   updatedNode.APIURL,
+		IsActive: &disable,
+	})
+	req = httptest.NewRequest("PUT", fmt.Sprintf("/api/v1/admin/nodes/%d", createdNode.ID), bytes.NewReader(updateNodeBody))
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for disabling node, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	updatedNode = models.Node{}
+	_ = json.NewDecoder(rec.Body).Decode(&updatedNode)
+	if updatedNode.IsActive {
+		t.Fatalf("expected node to be disabled: %+v", updatedNode)
+	}
+
+	// Disabled node must disappear from the public node list.
+	handler = masterSrv.Handler()
+	req = httptest.NewRequest("GET", "/api/v1/nodes", nil)
+	req.Header.Set("Authorization", "Bearer "+adminToken)
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 OK for public nodes, got %d", rec.Code)
+	}
+	var publicNodes []models.NodePublic
+	_ = json.NewDecoder(rec.Body).Decode(&publicNodes)
+	for _, node := range publicNodes {
+		if node.ID == createdNode.ID {
+			t.Fatalf("disabled node #%d exposed in public node list", createdNode.ID)
+		}
 	}
 }
 

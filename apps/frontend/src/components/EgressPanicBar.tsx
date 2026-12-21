@@ -22,7 +22,8 @@ export function EgressPanicBar({ onNavigateNodes }: EgressPanicBarProps) {
   const [targetToSwitch, setTargetToSwitch] = useState<string | null>(null);
   const [switching, setSwitching] = useState(false);
 
-  const cascadeNode = useMemo(() => nodes.find((n) => n.type === 'cascade'), [nodes]);
+  const activeNodes = useMemo(() => nodes.filter((n) => n.is_active !== false), [nodes]);
+  const cascadeNode = useMemo(() => activeNodes.find((n) => n.type === 'cascade'), [activeNodes]);
 
   const fetchStatus = async () => {
     try {
@@ -31,7 +32,7 @@ export function EgressPanicBar({ onNavigateNodes }: EgressPanicBarProps) {
       const safeNodes = Array.isArray(nodesList) ? nodesList : [];
       setNodes(safeNodes);
 
-      const cascade = safeNodes.find((n) => n.type === 'cascade');
+      const cascade = safeNodes.find((n) => n.is_active !== false && n.type === 'cascade');
       if (cascade) {
         const egress = await api.getNodeEgress(cascade.id);
         setEgressData(egress);
@@ -59,7 +60,7 @@ export function EgressPanicBar({ onNavigateNodes }: EgressPanicBarProps) {
     return egressData.targets.filter((t) => t.interface !== egressData.active_interface);
   }, [egressData]);
 
-  const onlineNodesCount = useMemo(() => nodes.filter((n) => n.online).length, [nodes]);
+  const onlineNodesCount = useMemo(() => activeNodes.filter((n) => n.online).length, [activeNodes]);
 
   const handleConfirmSwitch = async () => {
     if (!targetToSwitch || !cascadeNode) return;
@@ -76,7 +77,7 @@ export function EgressPanicBar({ onNavigateNodes }: EgressPanicBarProps) {
     }
   };
 
-  if (!egressData?.active_interface && nodes.length === 0) {
+  if (!egressData?.active_interface && activeNodes.length === 0) {
     return null;
   }
 
@@ -98,7 +99,7 @@ export function EgressPanicBar({ onNavigateNodes }: EgressPanicBarProps) {
             <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shrink-0" />
           </div>
           <div className="text-[11px] text-[#718187] flex items-center flex-wrap gap-x-2 mt-0.5">
-            <span className="whitespace-nowrap">Кластер: {onlineNodesCount}/{nodes.length} онлайн</span>
+            <span className="whitespace-nowrap">Кластер: {onlineNodesCount}/{activeNodes.length} онлайн</span>
             {activeTarget?.passed_checks !== undefined && (
               <>
                 <span>•</span>

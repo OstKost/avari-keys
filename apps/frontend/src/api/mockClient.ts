@@ -852,7 +852,7 @@ export const mockApi = {
   },
 
   async getNodes(): Promise<NodePublic[]> {
-    return mockNodes.map((n) => ({
+    return mockNodes.filter((n) => n.is_active).map((n) => ({
       id: n.id,
       name: n.name,
       type: n.type,
@@ -1370,6 +1370,7 @@ bandwidth:
       portProfile?: 'stealth_quic' | 'classic_awg' | 'custom';
       awgPort?: number;
       hysteriaPort?: number;
+      isActive?: boolean;
     }
   ): Promise<AdminNode> {
     const node = mockNodes.find((n) => n.id === id);
@@ -1400,6 +1401,9 @@ bandwidth:
     }
     if (data.hysteriaPort !== undefined) {
       node.hysteria_port = data.hysteriaPort;
+    }
+    if (data.isActive !== undefined) {
+      node.is_active = Boolean(data.isActive);
     }
     return { ...node };
   },
@@ -1790,15 +1794,16 @@ bandwidth:
     const cascadePercentage = combined > 0 ? Math.round((cascadeTrafficBytes * 100) / combined) : 50;
     const directPercentage = 100 - cascadePercentage;
 
-    const onlineNodes = mockNodes.filter((n) => n.online).length;
+    const activeMockNodes = mockNodes.filter((n) => n.is_active !== false);
+    const onlineNodes = activeMockNodes.filter((n) => n.online).length;
     const avgLatencyMs =
       onlineNodes > 0
         ? Math.round(
-            mockNodes.reduce((acc, n) => acc + (n.latency_ms || 25), 0) / mockNodes.length
+            activeMockNodes.reduce((acc, n) => acc + (n.latency_ms || 25), 0) / activeMockNodes.length
           )
         : 0;
 
-    const nodesOverview = mockNodes.map((n) => {
+    const nodesOverview = activeMockNodes.map((n) => {
       const nodeKeys = mockKeys.filter((k) => k.node_id === n.id);
       const nodeTraffic = nodeKeys.reduce((acc, k) => acc + (k.total_traffic_bytes || 0), 0);
       return {
@@ -1835,10 +1840,10 @@ bandwidth:
       month_traffic_bytes: monthTrafficBytes,
       total_traffic_formatted: formatB(totalTrafficBytes),
       month_traffic_formatted: formatB(monthTrafficBytes),
-      total_nodes: mockNodes.length,
+      total_nodes: activeMockNodes.length,
       online_nodes: onlineNodes,
       avg_latency_ms: avgLatencyMs,
-      system_status: onlineNodes === mockNodes.length ? 'operational' : 'degraded',
+      system_status: onlineNodes === activeMockNodes.length ? 'operational' : 'degraded',
       topology_breakdown: {
         cascade_traffic_bytes: cascadeTrafficBytes,
         direct_traffic_bytes: directTrafficBytes,

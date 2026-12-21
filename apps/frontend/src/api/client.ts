@@ -433,6 +433,7 @@ const realApi = {
       portProfile?: 'stealth_quic' | 'classic_awg' | 'custom';
       awgPort?: number;
       hysteriaPort?: number;
+      isActive?: boolean;
     }
   ): Promise<AdminNode> {
     if (isMockMode()) {
@@ -456,6 +457,7 @@ const realApi = {
         port_profile: data.portProfile,
         awg_port: data.awgPort,
         hysteria_port: data.hysteriaPort,
+        is_active: data.isActive,
       }),
     });
     return handleResponse<AdminNode>(res);

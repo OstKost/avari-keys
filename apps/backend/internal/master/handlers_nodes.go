@@ -604,6 +604,14 @@ func (s *Server) handleAdminUpdateNode(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if req.IsActive != nil && *req.IsActive != node.IsActive {
+		if err := s.storage.SetNodeActive(r.Context(), id, *req.IsActive); err != nil {
+			s.writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		node.IsActive = *req.IsActive
+	}
+
 	backupTag := ""
 	if node.IsBackup {
 		backupTag = " [Запасной/Backup]"
@@ -620,11 +628,15 @@ func (s *Server) handleAdminUpdateNode(w http.ResponseWriter, r *http.Request) {
 	if node.HasMieru {
 		mieruTag = " [Mieru]"
 	}
+	activeTag := ""
+	if !node.IsActive {
+		activeTag = " [Отключён]"
+	}
 	countryTag := ""
 	if node.CountryCode != "" {
 		countryTag = fmt.Sprintf(" [%s]", node.CountryCode)
 	}
-	s.logActivity(r, &claims.UserID, claims.Username, models.CategoryAdmin, "admin_node_update", fmt.Sprintf("Обновлены параметры сервера «%s» (ID #%d, %s%s%s%s%s%s, URL: %s)", node.Name, node.ID, node.Type, countryTag, mobileTag, backupTag, hysteriaTag, mieruTag, node.APIURL))
+	s.logActivity(r, &claims.UserID, claims.Username, models.CategoryAdmin, "admin_node_update", fmt.Sprintf("Обновлены параметры сервера «%s» (ID #%d, %s%s%s%s%s%s%s, URL: %s)", node.Name, node.ID, node.Type, countryTag, mobileTag, backupTag, hysteriaTag, mieruTag, activeTag, node.APIURL))
 
 	s.invalidateDashboardCache()
 

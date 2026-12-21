@@ -308,10 +308,12 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 
 	resultsChan := make(chan nodeResult, len(nodes))
 
+	activeNodesCount := 0
 	for _, node := range nodes {
 		if !node.IsActive {
 			continue
 		}
+		activeNodesCount++
 
 		if node.IsBlocked {
 			if publish {
@@ -752,12 +754,8 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 
 	// System health status
 	systemStatus := "operational"
-	if len(nodes) > 0 {
-		if onlineNodesCount == 0 {
-			systemStatus = "degraded"
-		} else if onlineNodesCount < len(nodes) {
-			systemStatus = "degraded"
-		}
+	if activeNodesCount > 0 && onlineNodesCount < activeNodesCount {
+		systemStatus = "degraded"
 	}
 
 	// User count stats
@@ -786,7 +784,7 @@ func (h *HealthChecker) collectTelemetryAndHealth(ctx context.Context, isInitial
 		MonthTrafficBytes:     monthNetworkTrafficBytes,
 		TotalTrafficFormatted: formatBytes(totalNetworkTrafficBytes),
 		MonthTrafficFormatted: formatBytes(monthNetworkTrafficBytes),
-		TotalNodes:            len(nodes),
+		TotalNodes:            activeNodesCount,
 		OnlineNodes:           onlineNodesCount,
 		AvgLatencyMs:          avgLatencyMs,
 		SystemStatus:          systemStatus,

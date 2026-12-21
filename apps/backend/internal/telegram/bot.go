@@ -745,6 +745,11 @@ func (b *Bot) handleStatusCommand(ctx context.Context, chatID int64) {
 		_ = b.SendMessage(chatID, fmt.Sprintf("⚠️ Ошибка получения статуса узлов: %v", err), "")
 		return
 	}
+	nodes = activeNodes(nodes)
+	if len(nodes) == 0 {
+		_ = b.SendMessage(chatID, "📊 Нет активных серверов Avari Keys.", "")
+		return
+	}
 
 	onlineCount := 0
 	totalCount := len(nodes)
@@ -783,6 +788,16 @@ func (b *Bot) handleStatusCommand(ctx context.Context, chatID int64) {
 	_ = b.SendMessage(chatID, sb.String(), "HTML")
 }
 
+func activeNodes(nodes []models.NodeWithStatus) []models.NodeWithStatus {
+	active := make([]models.NodeWithStatus, 0, len(nodes))
+	for _, n := range nodes {
+		if n.IsActive {
+			active = append(active, n)
+		}
+	}
+	return active
+}
+
 func (b *Bot) handleNodesCommand(ctx context.Context, chatID int64) {
 	if b.nodeLister == nil {
 		_ = b.SendMessage(chatID, "⚠️ Данные узлов недоступны.", "")
@@ -792,6 +807,11 @@ func (b *Bot) handleNodesCommand(ctx context.Context, chatID int64) {
 	nodes, err := b.nodeLister(ctx)
 	if err != nil {
 		_ = b.SendMessage(chatID, fmt.Sprintf("⚠️ Ошибка: %v", err), "")
+		return
+	}
+	nodes = activeNodes(nodes)
+	if len(nodes) == 0 {
+		_ = b.SendMessage(chatID, "🌐 Нет активных серверов Avari Keys.", "")
 		return
 	}
 

@@ -46,7 +46,8 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
   const [switchingTarget, setSwitchingTarget] = useState<string | null>(null);
   const [switchingInProgress, setSwitchingInProgress] = useState(false);
 
-  const cascadeIngress = useMemo(() => nodes.find((n) => n.type === 'cascade'), [nodes]);
+  const activeNodes = useMemo(() => nodes.filter((n) => n.is_active !== false), [nodes]);
+  const cascadeIngress = useMemo(() => activeNodes.find((n) => n.type === 'cascade'), [activeNodes]);
 
   const loadData = async (silent = false) => {
     try {
@@ -90,13 +91,13 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
   // Pending Actions Counts
   const pendingUsers = useMemo(() => users.filter((u) => !u.is_active), [users]);
   const pwdResetUsers = useMemo(() => users.filter((u) => u.has_pending_password_reset), [users]);
-  const offlineNodes = useMemo(() => nodes.filter((n) => !n.online), [nodes]);
+  const offlineNodes = useMemo(() => activeNodes.filter((n) => !n.online), [activeNodes]);
   const dueUsersCount = billingSummary?.users_due_count || 0;
 
   const totalActionsCount = pendingUsers.length + pwdResetUsers.length + offlineNodes.length;
 
   // Direct nodes
-  const directNodes = useMemo(() => nodes.filter((n) => n.type === 'direct'), [nodes]);
+  const directNodes = useMemo(() => activeNodes.filter((n) => n.type === 'direct'), [activeNodes]);
 
   // Active Egress Node info
   const activeEgress = useMemo(() => {
@@ -577,7 +578,7 @@ export function AdminOverview({ onNavigateTab }: AdminOverviewProps) {
           </div>
           <div className="flex items-baseline space-x-2">
             <span className="text-3xl font-bold font-mono text-[#F2F0E8] whitespace-nowrap">
-              {nodes.filter((n) => n.online).length} / {nodes.length}
+              {activeNodes.filter((n) => n.online).length} / {activeNodes.length}
             </span>
             <span className="text-xs text-[#A8B4B7] whitespace-nowrap">онлайн</span>
           </div>

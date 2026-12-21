@@ -921,3 +921,57 @@ func TestBillingRemindersRespectPaidAndPendingPeriods(t *testing.T) {
 		t.Fatalf("unexpected reminder recipients: %v", chats)
 	}
 }
+
+func TestStatusAndNodesCommandsHideInactiveNodes(t *testing.T) {
+	var sent []string
+	var mu sync.Mutex
+	mockTG := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "sendMessage") {
+			var payload map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&payload)
+			mu.Lock()
+			if text, ok := payload["text"].(string); ok {
+				sent = append(sent, text)
+			}
+			mu.Unlock()
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok": true, "result": {"message_id": 1}}`))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok": true, "result": []}`))
+	}))
+	defer mockTG.Close()
+
+	store, cleanup := setupTestStorage(t)
+	defer cleanup()
+	ctx := context.Background()
+	_ = store.SaveTelegramChat(ctx, models.TelegramChat{ChatID: 42, Username: "admin", FirstName: "Admin", IsAdmin: true, AlertsEnabled: true})
+
+	nodes := []models.NodeWithStatus{
+		{Node: models.Node{ID: 1, Name: "Active Node", Type: "cascade", IsActive: true}, Online: true, LatencyMs: 12},
+		{Node: models.Node{ID: 2, Name: "Disabled Node", Type: "direct", IsActive: false}},
+	}
+	bot := telegram.NewBot(telegram.Config{
+		APIURL:  mockTG.URL,
+		Token:   "dummy_token",
+		Enabled: true,
+		Storage: store,
+		NodeLister: func(context.Context) ([]models.NodeWithStatus, error) {
+			return nodes, nil
+		},
+	})
+
+	bot.ProcessMessage(ctx, 42, "admin", "Admin", "/status")
+	bot.ProcessMessage(ctx, 42, "admin", "Admin", "/nodes")
+
+	mu.Lock()
+	defer mu.Unlock()
+	joined := strings.Join(sent, "\n")
+	if !strings.Contains(joined, "Active Node") {
+		t.Fatalf("expected active node in bot output: %s", joined)
+	}
+	if strings.Contains(joined, "Disabled Node") {
+		t.Fatalf("disabled node leaked into bot output: %s", joined)
+	}
+}
