@@ -16,3 +16,7 @@
 - [x] `#2` отсутствует в публичном `/api/v1/nodes` и не участвует в мониторинге.
 - [x] Admin API возвращает `#2` с `is_active=false`, `is_decommissioning=true`.
 - [x] Egress S0 не содержит `awg3`; резервные копии БД и конфигурации сохранены.
+- [x] Production: `#2` — `is_active=false`, `is_decommissioning=true`; публичный список
+  содержит только `#1`, `#3`, `#4`; egress S0 — `awg1`, `awg2`.
+  Резервные копии: `/opt/avari-keys/data/avari-master.db.bak-20261221-s2-decommission`
+  и `/etc/avari-keys/egress.json.bak-20261221-disable-s2`.
